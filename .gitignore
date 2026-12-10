@@ -1,0 +1,43 @@
+# .NET / Visual Studio build outputs and caches
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+TestResults/
+*.trx
+*.coverage
+
+# Root-level published/runtime artifacts (keep /Everything.exe & lib/ for build)
+/*.exe
+!/Everything.exe
+/*.dll
+/*.pdb
+/*.lng
+/*.deps.json
+/*.runtimeconfig.json
+/*.xml
+/app/
+/win-x64/
+/runtimes/
+*.WebView2/
+
+# Local Everything runtime state & databases
+*.db
+*.db-wal
+*.db-shm
+/Everything-QuickFind*.ini
+*.log
+
+# Local backup and verification directories
+.background-backups/
+.frontend-backups/
+.repair-backups/
+.verify-publish/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
