@@ -23,7 +23,7 @@ public sealed class FullTextDocumentSearchProvider
                 cancellationToken.ThrowIfCancellationRequested();
                 if (results.Count >= collectCap) break;
                 if (!seen.Add(path) || !File.Exists(path) ||
-                    !DocumentTextExtractor.SupportedExtensions.Contains(Path.GetExtension(path))) continue;
+                    !DocumentTextExtractor.IsSupportedForContentSearch(Path.GetExtension(path))) continue;
                 try
                 {
                     var content = DocumentTextExtractor.Extract(path, cancellationToken);

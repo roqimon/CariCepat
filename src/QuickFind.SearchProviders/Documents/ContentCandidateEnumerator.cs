@@ -36,7 +36,7 @@ public static class ContentCandidateEnumerator
         foreach (string file in priorityFiles)
         {
             token.ThrowIfCancellationRequested();
-            if (DocumentTextExtractor.SupportedExtensions.Contains(Path.GetExtension(file)) && seen.Add(Path.GetFullPath(file)))
+            if (DocumentTextExtractor.IsSupportedForContentSearch(Path.GetExtension(file)) && seen.Add(Path.GetFullPath(file)))
                 yield return Path.GetFullPath(file);
         }
         var pending = new Stack<string>(roots.Where(Directory.Exists).Select(Path.GetFullPath));
@@ -54,7 +54,7 @@ public static class ContentCandidateEnumerator
             foreach (string file in files)
             {
                 token.ThrowIfCancellationRequested();
-                if (DocumentTextExtractor.SupportedExtensions.Contains(Path.GetExtension(file)) && seen.Add(file))
+                if (DocumentTextExtractor.IsSupportedForContentSearch(Path.GetExtension(file)) && seen.Add(file))
                     yield return file;
             }
             string[] children;

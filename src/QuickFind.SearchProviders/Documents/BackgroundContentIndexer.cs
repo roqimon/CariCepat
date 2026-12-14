@@ -31,6 +31,7 @@ public sealed class BackgroundContentIndexer : IDisposable
     private readonly List<FileSystemWatcher> _watchers = new();
     private readonly ConcurrentDictionary<string, long> _pendingWatcherPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly System.Threading.Timer _watcherDebounceTimer;
+    private readonly ManualResetEventSlim _watcherIdle = new(true);
     private string[] _watchedRoots = Array.Empty<string>();
     private int _watcherProcessing;
     private CancellationTokenSource? _runCts;
@@ -299,7 +300,7 @@ public sealed class BackgroundContentIndexer : IDisposable
         if (_disposed || string.IsNullOrWhiteSpace(path)) return;
         if (path.Equals(_cacheFilePath, StringComparison.OrdinalIgnoreCase)) return;
         string ext = Path.GetExtension(path);
-        if (!DocumentTextExtractor.SupportedExtensions.Contains(ext)) return;
+        if (!DocumentTextExtractor.IsSupportedForContentSearch(ext)) return;
         if (ContentCandidateEnumerator.ShouldSkipPath(path)) return;
 
         _pendingWatcherPaths[path] = Environment.TickCount64;
@@ -310,24 +311,33 @@ public sealed class BackgroundContentIndexer : IDisposable
     {
         if (_disposed || string.IsNullOrWhiteSpace(path)) return;
         _pendingWatcherPaths.TryRemove(path, out _);
-        if (_cache.TryRemove(path, out _))
+        if (!_worker.Wait(TimeSpan.FromSeconds(2))) return;
+        try
         {
-            try { _store.Remove(path); IndexUpdated?.Invoke(); } catch { }
-        }
-        else if (Directory.Exists(path) || !Path.HasExtension(path))
-        {
-            var victims = _cache.Keys.Where(k => IsPathWithinFolder(k, path)).ToList();
-            if (victims.Count > 0)
+            if (_disposed) return;
+            if (_cache.TryRemove(path, out _))
             {
-                foreach (string victim in victims)
-                {
-                    if (_cache.TryRemove(victim, out _))
-                    {
-                        try { _store.Remove(victim); } catch { }
-                    }
-                }
-                IndexUpdated?.Invoke();
+                try { _store.Remove(path); IndexUpdated?.Invoke(); } catch { }
             }
+            else if (Directory.Exists(path) || !Path.HasExtension(path))
+            {
+                var victims = _cache.Keys.Where(k => IsPathWithinFolder(k, path)).ToList();
+                if (victims.Count > 0)
+                {
+                    foreach (string victim in victims)
+                    {
+                        if (_cache.TryRemove(victim, out _))
+                        {
+                            try { _store.Remove(victim); } catch { }
+                        }
+                    }
+                    IndexUpdated?.Invoke();
+                }
+            }
+        }
+        finally
+        {
+            _worker.Release();
         }
     }
 
@@ -335,6 +345,7 @@ public sealed class BackgroundContentIndexer : IDisposable
     {
         if (_disposed || _pendingWatcherPaths.IsEmpty) return;
         if (Interlocked.Exchange(ref _watcherProcessing, 1) != 0) return;
+        _watcherIdle.Reset();
 
         var thread = new Thread(() =>
         {
@@ -342,7 +353,7 @@ public sealed class BackgroundContentIndexer : IDisposable
             try
             {
                 Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
-                if (!_worker.Wait(TimeSpan.FromSeconds(5))) return;
+                if (_disposed || !_worker.Wait(TimeSpan.FromSeconds(5))) return;
                 try
                 {
                     Volatile.Write(ref _windowsBackgroundMode, backgroundMode ? 1 : 0);
@@ -351,7 +362,7 @@ public sealed class BackgroundContentIndexer : IDisposable
                     {
                         if (_disposed) break;
                         if (!_pendingWatcherPaths.TryRemove(path, out _)) continue;
-                        if (!File.Exists(path) || !DocumentTextExtractor.SupportedExtensions.Contains(Path.GetExtension(path))) continue;
+                        if (!File.Exists(path) || !DocumentTextExtractor.IsSupportedForContentSearch(Path.GetExtension(path))) continue;
                         try
                         {
                             var info = new FileInfo(path);
@@ -373,7 +384,7 @@ public sealed class BackgroundContentIndexer : IDisposable
                         }
                         catch (Exception ex) { _errors[path] = ex.Message; }
                     }
-                    if (updated > 0) IndexUpdated?.Invoke();
+                    if (updated > 0 && !_disposed) IndexUpdated?.Invoke();
                 }
                 finally
                 {
@@ -386,6 +397,7 @@ public sealed class BackgroundContentIndexer : IDisposable
             {
                 if (backgroundMode) SetThreadPriority(GetCurrentThread(), 0x20000);
                 Interlocked.Exchange(ref _watcherProcessing, 0);
+                _watcherIdle.Set();
                 if (!_disposed && !_pendingWatcherPaths.IsEmpty)
                 {
                     try { _watcherDebounceTimer.Change(900, Timeout.Infinite); } catch { }
@@ -396,6 +408,13 @@ public sealed class BackgroundContentIndexer : IDisposable
     }
 
     public bool HasCurrentEntry(string path) => _cache.TryGetValue(path, out var entry) && IsCurrent(entry);
+
+    public DocumentContent? TryLoadCurrentContent(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !HasCurrentEntry(path)) return null;
+        try { return _store.LoadContent(path); }
+        catch { return null; }
+    }
 
     private static bool IsCurrent(CachedDocumentEntry entry)
     {
@@ -419,7 +438,11 @@ public sealed class BackgroundContentIndexer : IDisposable
             ClearWatchers();
             task = _runTask;
         }
-        _watcherDebounceTimer.Dispose();
+        using var timerDone = new ManualResetEvent(false);
+        if (_watcherDebounceTimer.Dispose(timerDone))
+            timerDone.WaitOne(TimeSpan.FromSeconds(2));
+        _watcherIdle.Wait(TimeSpan.FromSeconds(5));
+        _watcherIdle.Dispose();
         task.GetAwaiter().GetResult();
         // Superseded scans can still be exiting; acquiring the worker ensures persistence is complete.
         _worker.Wait();

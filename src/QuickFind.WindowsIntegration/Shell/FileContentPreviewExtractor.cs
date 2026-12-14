@@ -158,6 +158,27 @@ public static class FileContentPreviewExtractor
                     if (excelPreview != null) return excelPreview;
                 }
 
+                // 6b. OpenDocument (.odt, .ods, .odp), Email (.eml), and Archive (.zip) Preview
+                if (ext.Equals(".odt", StringComparison.OrdinalIgnoreCase) ||
+                    ext.Equals(".ods", StringComparison.OrdinalIgnoreCase) ||
+                    ext.Equals(".odp", StringComparison.OrdinalIgnoreCase))
+                {
+                    var odPreview = ExtractOpenDocumentPreview(path, ext);
+                    if (odPreview != null) return odPreview;
+                }
+
+                if (ext.Equals(".eml", StringComparison.OrdinalIgnoreCase))
+                {
+                    var emlPreview = ExtractEmailPreview(path);
+                    if (emlPreview != null) return emlPreview;
+                }
+
+                if (ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    var zipPreview = ExtractZipPreview(path);
+                    if (zipPreview != null) return zipPreview;
+                }
+
                 // 7. Legacy Excel / Word (.xls, .doc) or binary office fallback
                 if (ext.Equals(".xls", StringComparison.OrdinalIgnoreCase) || ext.Equals(".doc", StringComparison.OrdinalIgnoreCase) || ext.Equals(".ppt", StringComparison.OrdinalIgnoreCase))
                 {
@@ -321,51 +342,21 @@ public static class FileContentPreviewExtractor
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
 
-            // 1. Baca shared strings (indeks ke teks)
-            var sharedStrings = new List<string>();
-            var sstEntry = zip.GetEntry("xl/sharedStrings.xml");
-            if (sstEntry != null)
-            {
-                using var sstStream = sstEntry.Open();
-                using var reader = XmlReader.Create(sstStream);
-                var currentText = new StringBuilder();
-                bool inT = false;
-
-                while (reader.Read())
-                {
-                    if (reader.NodeType == XmlNodeType.Element && reader.Name == "t")
-                    {
-                        inT = true;
-                    }
-                    else if (reader.NodeType == XmlNodeType.EndElement && reader.Name == "t")
-                    {
-                        inT = false;
-                    }
-                    else if (inT && (reader.NodeType == XmlNodeType.Text || reader.NodeType == XmlNodeType.SignificantWhitespace))
-                    {
-                        currentText.Append(reader.Value);
-                    }
-                    else if (reader.NodeType == XmlNodeType.EndElement && reader.Name == "si")
-                    {
-                        sharedStrings.Add(currentText.ToString());
-                        currentText.Clear();
-                    }
-                }
-            }
-
-            // 2. Baca sheet1.xml untuk membentuk sel dan baris
+            // 1. Baca sheet1.xml terlebih dahulu (maks 35 baris) agar hanya indeks sharedStrings yang dibutuhkan saja yang dibaca
             var sheetEntry = zip.GetEntry("xl/worksheets/sheet1.xml");
             if (sheetEntry == null) return null;
 
             using var sheetStream = sheetEntry.Open();
-            using var sheetReader = XmlReader.Create(sheetStream);
+            using var sheetReader = XmlReader.Create(sheetStream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
 
-            var rawRows = new List<Dictionary<int, string>>();
-            Dictionary<int, string>? currentRow = null;
+            var rawRows = new List<Dictionary<int, (string Raw, string? Type)>>();
+            Dictionary<int, (string Raw, string? Type)>? currentRow = null;
             int currentColColIndex = -1;
             string? currentCellType = null;
             bool inVal = false;
-            string valBuffer = "";
+            var valBuffer = new StringBuilder();
+            var neededIndices = new HashSet<int>();
+            int maxNeededIdx = -1;
 
             while (sheetReader.Read())
             {
@@ -373,16 +364,15 @@ public static class FileContentPreviewExtractor
                 {
                     if (sheetReader.Name == "row")
                     {
-                        currentRow = new Dictionary<int, string>();
+                        currentRow = new Dictionary<int, (string, string?)>();
                         rawRows.Add(currentRow);
-                        if (rawRows.Count > 35) break; // Cukup 35 baris pertama agar instan
+                        if (rawRows.Count > 35) break;
                     }
                     else if (sheetReader.Name == "c" && currentRow != null)
                     {
                         currentCellType = sheetReader.GetAttribute("t");
-                        string? cellRef = sheetReader.GetAttribute("r"); // e.g. "A1", "C4"
-                        currentColColIndex = ParseColumnIndex(cellRef);
-                        valBuffer = "";
+                        currentColColIndex = ParseColumnIndex(sheetReader.GetAttribute("r"));
+                        valBuffer.Clear();
                     }
                     else if (sheetReader.Name is "v" or "t")
                     {
@@ -396,22 +386,52 @@ public static class FileContentPreviewExtractor
                         inVal = false;
                         if (currentRow != null && currentColColIndex >= 0)
                         {
-                            string cellText = valBuffer;
-                            if (currentCellType == "s" && int.TryParse(valBuffer, out int sstIdx) && sstIdx >= 0 && sstIdx < sharedStrings.Count)
+                            string raw = valBuffer.ToString();
+                            if (currentCellType == "s" && int.TryParse(raw, out int sstIdx) && sstIdx >= 0)
                             {
-                                cellText = sharedStrings[sstIdx];
+                                neededIndices.Add(sstIdx);
+                                if (sstIdx > maxNeededIdx) maxNeededIdx = sstIdx;
                             }
-                            currentRow[currentColColIndex] = cellText;
+                            currentRow[currentColColIndex] = (raw, currentCellType);
                         }
                     }
                 }
                 else if (inVal && (sheetReader.NodeType == XmlNodeType.Text || sheetReader.NodeType == XmlNodeType.SignificantWhitespace))
                 {
-                    valBuffer += sheetReader.Value;
+                    valBuffer.Append(sheetReader.Value);
                 }
             }
 
             if (rawRows.Count == 0) return null;
+
+            // 2. Baca sharedStrings.xml hanya sampai maxNeededIdx (tidak memuat seluruh kamus workbook raksasa)
+            var sharedStrings = new Dictionary<int, string>();
+            var sstEntry = maxNeededIdx >= 0 ? zip.GetEntry("xl/sharedStrings.xml") : null;
+            if (sstEntry != null)
+            {
+                using var sstStream = sstEntry.Open();
+                using var reader = XmlReader.Create(sstStream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+                int idx = 0;
+                while (reader.Read())
+                {
+                    if (reader.NodeType == XmlNodeType.Element && reader.Name == "si")
+                    {
+                        if (neededIndices.Contains(idx))
+                        {
+                            using var sub = reader.ReadSubtree();
+                            var sb = new StringBuilder();
+                            while (sub.Read())
+                            {
+                                if (sub.NodeType == XmlNodeType.Element && sub.Name == "t")
+                                    sb.Append(sub.ReadElementContentAsString());
+                            }
+                            sharedStrings[idx] = sb.ToString();
+                        }
+                        if (idx >= maxNeededIdx) break;
+                        idx++;
+                    }
+                }
+            }
 
             // Cari kolom maksimum (maksimal 8-10 kolom untuk tampilan preview yang rapi)
             int maxCol = 0;
@@ -424,12 +444,8 @@ public static class FileContentPreviewExtractor
             }
             int totalCols = Math.Max(1, Math.Min(10, maxCol + 1));
 
-            // Bentuk header tabel A, B, C, ...
             var headers = new List<string>();
-            for (int c = 0; c < totalCols; c++)
-            {
-                headers.Add(GetColumnLetter(c));
-            }
+            for (int c = 0; c < totalCols; c++) headers.Add(GetColumnLetter(c));
 
             var tableRows = new List<List<string>>();
             var textTable = new StringBuilder();
@@ -440,7 +456,13 @@ public static class FileContentPreviewExtractor
                 var rowList = new List<string>(totalCols);
                 for (int c = 0; c < totalCols; c++)
                 {
-                    rowDict.TryGetValue(c, out string? val);
+                    string? val = null;
+                    if (rowDict.TryGetValue(c, out var cell))
+                    {
+                        val = cell.Type == "s" && int.TryParse(cell.Raw, out int idx) && sharedStrings.TryGetValue(idx, out var s)
+                            ? s
+                            : cell.Raw;
+                    }
                     if (c == 0 && !string.IsNullOrWhiteSpace(val) &&
                         double.TryParse(val, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double oaDate) &&
                         oaDate >= 36526 && oaDate <= 60000)
@@ -450,8 +472,6 @@ public static class FileContentPreviewExtractor
                     rowList.Add(val ?? "");
                 }
                 tableRows.Add(rowList);
-
-                // Buat representasi teks baris juga sebagai cadangan
                 textTable.AppendLine(string.Join("\t| ", rowList.Select(x => string.IsNullOrWhiteSpace(x) ? "-" : x)));
             }
 
@@ -548,6 +568,89 @@ public static class FileContentPreviewExtractor
             }
 
             return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static FileContentPreviewResult? ExtractOpenDocumentPreview(string path, string ext)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
+            var entry = zip.GetEntry("content.xml");
+            if (entry == null) return null;
+
+            using var stream = entry.Open();
+            using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+            var sb = new StringBuilder();
+            int lines = 0;
+            while (reader.Read() && lines < 40)
+            {
+                if (reader.NodeType == XmlNodeType.Element && (reader.LocalName == "p" || reader.LocalName == "h"))
+                {
+                    string text = reader.ReadElementContentAsString().Trim();
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        sb.AppendLine(text);
+                        lines++;
+                    }
+                }
+            }
+            return new FileContentPreviewResult
+            {
+                ContentType = "Text",
+                TextContent = sb.Length > 0 ? sb.ToString().Trim() : "(Dokumen OpenDocument kosong)",
+                SummaryText = $"Dokumen OpenDocument ({ext.ToUpperInvariant()})"
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static FileContentPreviewResult? ExtractEmailPreview(string path)
+    {
+        try
+        {
+            var lines = File.ReadLines(path).Take(60);
+            return new FileContentPreviewResult
+            {
+                ContentType = "Text",
+                TextContent = string.Join(Environment.NewLine, lines),
+                SummaryText = "Pratinjau Email (.eml)"
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static FileContentPreviewResult? ExtractZipPreview(string path)
+    {
+        try
+        {
+            using var zip = ZipFile.OpenRead(path);
+            var items = new List<string>();
+            int total = 0;
+            foreach (var entry in zip.Entries)
+            {
+                if (string.IsNullOrEmpty(entry.Name)) continue;
+                total++;
+                if (items.Count < 30)
+                    items.Add($"📦 {entry.FullName} ({entry.Length:N0} B)");
+            }
+            return new FileContentPreviewResult
+            {
+                ContentType = "Text",
+                TextContent = items.Count > 0 ? string.Join(Environment.NewLine, items) : "(Arsip ZIP kosong)",
+                SummaryText = $"Arsip ZIP ({total} file)"
+            };
         }
         catch
         {

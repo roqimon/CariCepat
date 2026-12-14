@@ -8,6 +8,7 @@ namespace QuickFind.SearchProviders.Documents;
 internal sealed class SqliteDocumentStore
 {
     private readonly string _connectionString;
+    private readonly bool _wordsFtsReady;
     public SqliteDocumentStore(string path)
     {
         _connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, DefaultTimeout = 2 }.ToString();
@@ -32,24 +33,28 @@ internal sealed class SqliteDocumentStore
             CREATE TABLE IF NOT EXISTS store_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """;
         cmd.ExecuteNonQuery();
-        EnsureWordsFtsPopulated(db);
+        _wordsFtsReady = ResolveWordsFtsState(db);
     }
 
-    private static void EnsureWordsFtsPopulated(SqliteConnection db)
+    private static bool ResolveWordsFtsState(SqliteConnection db)
     {
         using var check = db.CreateCommand();
         check.CommandText = "SELECT value FROM store_state WHERE key='words_fts_ready'";
-        if (check.ExecuteScalar() as string == "1") return;
+        if (check.ExecuteScalar() is string existing)
+            return existing == "1";
 
-        using var tx = db.BeginTransaction();
-        using var rebuild = db.CreateCommand();
-        rebuild.Transaction = tx;
-        rebuild.CommandText = """
-            INSERT INTO section_words_fts(section_words_fts) VALUES('rebuild');
-            INSERT OR REPLACE INTO store_state(key,value) VALUES('words_fts_ready','1');
-            """;
-        rebuild.ExecuteNonQuery();
-        tx.Commit();
+        // Fast non-blocking check: empty/new DBs can use section_words_fts immediately;
+        // pre-existing large DBs keep instant startup and use section_fts trigram queries for boolean terms.
+        using var hasSections = db.CreateCommand();
+        hasSections.CommandText = "SELECT EXISTS(SELECT 1 FROM sections LIMIT 1)";
+        bool populated = Convert.ToInt64(hasSections.ExecuteScalar()) != 0;
+        string state = populated ? "0" : "1";
+
+        using var mark = db.CreateCommand();
+        mark.CommandText = "INSERT OR REPLACE INTO store_state(key,value) VALUES('words_fts_ready',$v)";
+        mark.Parameters.AddWithValue("$v", state);
+        mark.ExecuteNonQuery();
+        return !populated;
     }
     private SqliteConnection Open()
     {
@@ -169,39 +174,44 @@ internal sealed class SqliteDocumentStore
 
             foreach (string req in query.RequiredTerms)
             {
-                whereClauses.Add(BuildTermDocPredicate(cmd, req, ref paramIdx));
+                whereClauses.Add(BuildTermDocPredicate(cmd, req, _wordsFtsReady, ref paramIdx));
             }
 
             foreach (var group in query.OrGroups)
             {
-                var groupPreds = group.Select(t => BuildTermDocPredicate(cmd, t, ref paramIdx)).ToList();
+                var groupPreds = group.Select(t => BuildTermDocPredicate(cmd, t, _wordsFtsReady, ref paramIdx)).ToList();
                 if (groupPreds.Count > 0)
                     whereClauses.Add("(" + string.Join(" OR ", groupPreds) + ")");
             }
 
             foreach (string neg in query.ExcludedTerms)
             {
-                whereClauses.Add("NOT (" + BuildTermDocPredicate(cmd, neg, ref paramIdx) + ")");
+                whereClauses.Add("NOT (" + BuildTermDocPredicate(cmd, neg, _wordsFtsReady, ref paramIdx) + ")");
             }
 
-            string anyPositiveFts = string.Join(" OR ", positiveTerms
-                .Select(FormatFtsPhrase)
-                .Where(s => s != null));
+            string anyPositiveFts = _wordsFtsReady
+                ? string.Join(" OR ", positiveTerms.Select(FormatFtsPhrase).Where(s => s != null))
+                : string.Empty;
 
             string sql;
             if (!string.IsNullOrEmpty(anyPositiveFts))
             {
                 cmd.Parameters.AddWithValue("$bm25match", anyPositiveFts);
                 sql = $"""
+                    WITH fts_hits AS MATERIALIZED (
+                        SELECT rowid AS sec_id, bm25(section_words_fts) AS sec_rank
+                        FROM section_words_fts
+                        WHERE section_words_fts MATCH $bm25match
+                    ),
+                    doc_ranks AS (
+                        SELECT s.doc_id AS doc_id, MIN(f.sec_rank) AS rank
+                        FROM fts_hits f
+                        JOIN sections s ON s.id = f.sec_id
+                        GROUP BY s.doc_id
+                    )
                     SELECT d.path, d.stamp, d.size, d.version, COALESCE(r.rank, 0.0) AS score
                     FROM documents d
-                    LEFT JOIN (
-                        SELECT s.doc_id, MIN(bm25(section_words_fts)) AS rank
-                        FROM section_words_fts
-                        JOIN sections s ON s.id = section_words_fts.rowid
-                        WHERE section_words_fts MATCH $bm25match
-                        GROUP BY s.doc_id
-                    ) r ON r.doc_id = d.id
+                    LEFT JOIN doc_ranks r ON r.doc_id = d.id
                     WHERE {string.Join(" AND ", whereClauses)}
                     {AppendRootFilters(cmd, roots)}
                     ORDER BY score ASC
@@ -228,11 +238,11 @@ internal sealed class SqliteDocumentStore
         }
     }
 
-    private static string BuildTermDocPredicate(SqliteCommand cmd, string term, ref int paramIdx)
+    private static string BuildTermDocPredicate(SqliteCommand cmd, string term, bool useWordsFts, ref int paramIdx)
     {
         string norm = DocumentMatcher.Normalize(term).ToUpperInvariant();
         string pName = $"$t{paramIdx++}";
-        string? fts = FormatFtsPhrase(term);
+        string? fts = useWordsFts ? FormatFtsPhrase(term) : null;
         bool hasSpecialChars = norm.Any(c => !char.IsLetterOrDigit(c) && !char.IsWhiteSpace(c));
         if (fts != null && !hasSpecialChars && norm.Length >= 2)
         {

@@ -53,6 +53,7 @@
      <TextBlock x:Name="ModeLabel" Text=" / Pencarian" Foreground="{DynamicResource MutedText}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
     </StackPanel>
     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+     <Button x:Name="DuplicateToggleButton" Style="{StaticResource IconButton}" Content="&#xE8C8;" Click="ToggleDuplicates_Click" ToolTip="Pencari File Duplikat" AutomationProperties.Name="Pencari File Duplikat"/>
      <Button Style="{StaticResource IconButton}" Content="&#xE713;" Click="OpenSettings_Click" ToolTip="Pengaturan" AutomationProperties.Name="Pengaturan"/>
      <Button Style="{StaticResource IconButton}" Content="&#xE921;" Click="MinimizeBtn_Click" ToolTip="Minimalkan"/>
      <Button x:Name="MaximizeButton" Style="{StaticResource IconButton}" Content="&#xE922;" Click="MaximizeBtn_Click" ToolTip="Maksimalkan"/>
@@ -60,21 +61,7 @@
     </StackPanel>
    </Grid>
    <Grid Grid.Row="1">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <Border x:Name="ExpandedSidebar" Width="138" Background="{DynamicResource SidebarBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,1,1,0" Visibility="{Binding IsPreviewVisible, Converter={StaticResource BoolToVisConverter}}">
-     <DockPanel Margin="9,16,9,12">
-      <StackPanel DockPanel.Dock="Bottom">
-       <Button Click="ThemeToggle_Click" ToolTip="Beralih tema terang / gelap"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE708;" Margin="0,0,9,0"/><TextBlock Text="Ganti tema" FontSize="11"/></StackPanel></Button>
-       <TextBlock Text="Lokal di perangkat ini" FontSize="10" Foreground="{DynamicResource MutedText}" Margin="10,10,0,0"/>
-      </StackPanel>
-      <StackPanel>
-       <Button x:Name="NavSearch" Click="NavSearch_Click" Background="{DynamicResource ItemSelectedBackground}" Margin="0,0,0,5"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE721;" Margin="0,0,10,0"/><TextBlock Text="Pencarian"/></StackPanel></Button>
-       <Button x:Name="NavIndex" Click="NavIndex_Click" Margin="0,0,0,5"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE8F1;" Margin="0,0,10,0"/><TextBlock Text="Indeks"/></StackPanel></Button>
-       <Button Click="OpenSettings_Click"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE713;" Margin="0,0,10,0"/><TextBlock Text="Pengaturan"/></StackPanel></Button>
-      </StackPanel>
-     </DockPanel>
-    </Border>
-    <Grid x:Name="SearchWorkspace" Grid.Column="1" Margin="14,5,14,0">
+    <Grid x:Name="SearchWorkspace" Margin="14,5,14,0">
      <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <Border x:Name="SearchSurface" Background="{DynamicResource SearchBoxBackground}" BorderBrush="{DynamicResource SearchBoxBorder}" BorderThickness="1" CornerRadius="9" Padding="12,0,6,0" MouseLeftButtonDown="SearchPill_MouseLeftButtonDown">
@@ -86,25 +73,28 @@
         <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="&#xE8BB;" Click="ClearSearch_Click" ToolTip="Bersihkan pencarian"/>
        </Grid>
       </Border>
-      <Button x:Name="ExpandModeButton" Grid.Column="1" Style="{StaticResource IconButton}" Width="38" Height="42" Margin="6,0,0,0" Content="&#xE8A7;" Click="TogglePreview_Click" ToolTip="Mode ringkas / lengkap (Ctrl+P)"/>
+      <Button x:Name="ExportResultsButton" Grid.Column="1" Style="{StaticResource IconButton}" Width="38" Height="42" Margin="8,0,0,0" Content="&#xEDE1;" Click="ExportResults_Click" ToolTip="Ekspor hasil ke CSV / TXT / HTML"/>
      </Grid>
-     <Grid Grid.Row="1" Margin="0,10,0,10"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <DockPanel>
-       <CheckBox DockPanel.Dock="Right" Content="Cek isi" IsChecked="{Binding IsContentIndexingEnabled, Mode=TwoWay}" Foreground="{DynamicResource SubtitleText}" VerticalAlignment="Center" ToolTip="Cari teks dalam PDF, Office, dan dokumen teks"/>
+     <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0">
+      <Border Background="{DynamicResource ItemSelectedBackground}" CornerRadius="6" Padding="8,4" Margin="0,0,6,6" Visibility="{Binding HasActiveScopeFolder, Converter={StaticResource BoolToVisConverter}}">
        <StackPanel Orientation="Horizontal">
-        <Button x:Name="SourceAllButton" Style="{StaticResource FilterChip}" Content="Semua" Tag="Semua" Click="SourceFilter_Click" Background="{DynamicResource ItemSelectedBackground}"/>
-        <Button x:Name="SourceNameButton" Style="{StaticResource FilterChip}" Content="Nama file" Tag="Nama" Click="SourceFilter_Click"/>
-        <Button x:Name="SourceContentButton" Style="{StaticResource FilterChip}" Content="Isi dokumen" Tag="Isi" Click="SourceFilter_Click"/>
+        <TextBlock Text="{Binding ActiveScopeLabel, StringFormat='📁 Scope: {0}'}" FontSize="11" Foreground="{DynamicResource MainText}" VerticalAlignment="Center" ToolTip="{Binding ActiveScopeFolder}"/>
+        <Button Content="✕" FontSize="10" Padding="6,0,2,0" Click="ClearScope_Click" ToolTip="Hapus scope folder"/>
        </StackPanel>
-      </DockPanel>
-      <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,5,0,0" Visibility="{Binding IsPreviewVisible, Converter={StaticResource BoolToVisConverter}}">
-       <Button x:Name="FilterAllBtn" Style="{StaticResource FilterChip}" Content="Semua jenis" Tag="Semua" Click="FilterPill_Click"/>
-       <Button x:Name="FilterDocBtn" Style="{StaticResource FilterChip}" Content="Dokumen" Tag="Dokumen" Click="FilterPill_Click"/>
-       <Button x:Name="FilterFolderBtn" Style="{StaticResource FilterChip}" Content="Folder" Tag="Folder" Click="FilterPill_Click"/>
-       <Button x:Name="FilterAppBtn" Style="{StaticResource FilterChip}" Content="Aplikasi" Tag="Aplikasi" Click="FilterPill_Click"/>
-       <Button x:Name="FilterFileBtn" Style="{StaticResource FilterChip}" Content="File" Tag="File" Click="FilterPill_Click"/>
-      </StackPanel>
-     </Grid>
+      </Border>
+      <Border Background="{DynamicResource ItemSelectedBackground}" CornerRadius="6" Padding="8,4" Margin="0,0,6,6" Visibility="{Binding IsContentIndexingEnabled, Converter={StaticResource BoolToVisConverter}}" ToolTip="Pencarian isi dokumen aktif — ubah di Pengaturan › Tampilan">
+       <TextBlock Text="Isi dokumen" FontSize="11" Foreground="{DynamicResource AccentBlue}" VerticalAlignment="Center"/>
+      </Border>
+      <Border Background="{DynamicResource ItemSelectedBackground}" CornerRadius="6" Padding="8,4" Margin="0,0,6,6" Visibility="{Binding HasActiveSearchFilter, Converter={StaticResource BoolToVisConverter}}">
+       <StackPanel Orientation="Horizontal">
+        <TextBlock Text="{Binding ActiveSearchFilterLabel, StringFormat='Filter: {0}'}" FontSize="11" Foreground="{DynamicResource MainText}" VerticalAlignment="Center"/>
+        <Button Content="✕" FontSize="10" Padding="6,0,2,0" Click="ClearSearchFilter_Click" ToolTip="Reset filter ke Semua"/>
+       </StackPanel>
+      </Border>
+      <Button x:Name="DialogJumpButton" Style="{StaticResource FilterChip}" Background="{DynamicResource ItemSelectedBackground}" Margin="0,0,6,6" Click="JumpToDialog_Click" Visibility="{Binding HasTargetFileDialog, Converter={StaticResource BoolToVisConverter}}" ToolTip="Kirim folder/file terpilih langsung ke dialog Open/Save Windows (Ctrl+J)">
+       <TextBlock Text="↗ Lompat ke Dialog File (Ctrl+J)" FontSize="11" Foreground="{DynamicResource AccentBlue}"/>
+      </Button>
+     </WrapPanel>
      <Grid Grid.Row="2" Margin="0,0,0,12">
       <Grid.ColumnDefinitions>
        <ColumnDefinition x:Name="ResultsColumn" Width="*"/>
@@ -117,20 +107,22 @@
          <ListBox.ContextMenu><ContextMenu Style="{StaticResource ModernContextMenu}">
           <MenuItem Header="Buka" InputGestureText="Enter" Click="ContextOpen_Click"/>
           <MenuItem Header="Buka lokasi file" InputGestureText="Ctrl+Enter" Click="ContextOpenFolder_Click"/>
+          <MenuItem Header="Kirim ke Dialog File Windows" InputGestureText="Ctrl+J" Click="JumpToDialog_Click"/>
           <Separator/><MenuItem Header="Salin path" Click="ContextCopyPath_Click"/><MenuItem Header="Salin file" Click="ContextCopyFile_Click"/>
+          <MenuItem Header="Ekspor daftar hasil…" Click="ExportResults_Click"/>
           <MenuItem Header="Jalankan sebagai administrator" Click="ContextRunAsAdmin_Click"/>
          </ContextMenu></ListBox.ContextMenu>
-         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Padding" Value="9,9"/><Setter Property="Margin" Value="0,1"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><EventSetter Event="MouseDoubleClick" Handler="ListBoxItem_MouseDoubleClick"/>
+         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Padding" Value="8,5"/><Setter Property="Margin" Value="0,1"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><EventSetter Event="MouseDoubleClick" Handler="ListBoxItem_MouseDoubleClick"/>
           <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="ItemBorder" Padding="{TemplateBinding Padding}" CornerRadius="6" BorderThickness="1" BorderBrush="Transparent" Background="Transparent"><ContentPresenter/></Border><ControlTemplate.Triggers>
            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource ItemHoverBackground}"/></Trigger>
            <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource ItemSelectedBackground}"/><Setter TargetName="ItemBorder" Property="BorderBrush" Value="{DynamicResource ItemSelectedBorder}"/></Trigger>
           </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
          </Style></ListBox.ItemContainerStyle>
-         <ListBox.ItemTemplate><DataTemplate><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <Image Source="{Binding Icon}" Width="24" Height="28" VerticalAlignment="Center"/>
-          <StackPanel Grid.Column="1" Margin="7,0,8,0"><TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource MainText}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}"/>
-           <TextBlock Text="{Binding DirectoryPath}" FontSize="10.5" Foreground="{DynamicResource MutedText}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
-           <TextBlock Text="{Binding MatchSummary}" Foreground="{DynamicResource AccentBlue}" FontSize="10.5" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+         <ListBox.ItemTemplate><DataTemplate><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Image Source="{Binding Icon}" Width="22" Height="22" VerticalAlignment="Center"/>
+          <StackPanel Grid.Column="1" Margin="8,0,8,0" VerticalAlignment="Center"><TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource MainText}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}"/>
+           <TextBlock Text="{Binding DirectoryPath}" FontSize="10.5" Foreground="{DynamicResource MutedText}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Visible"/><Style.Triggers><DataTrigger Binding="{Binding DirectoryPath}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+           <TextBlock Text="{Binding MatchSummary}" Foreground="{DynamicResource AccentBlue}" FontSize="10.5" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Visible"/><Style.Triggers><DataTrigger Binding="{Binding MatchSummary}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
           </StackPanel>
           <TextBlock Grid.Column="2" FontFamily="Segoe Fluent Icons" Text="&#xE751;" Foreground="{DynamicResource MutedText}" VerticalAlignment="Center" FontSize="11"/>
          </Grid></DataTemplate></ListBox.ItemTemplate>
@@ -171,8 +163,8 @@
          </DockPanel>
         </Border>
         <Grid Grid.Row="2" ClipToBounds="True">
-         <wv2:WebView2 x:Name="PdfWebView" Visibility="Collapsed"/>
-         <WindowsFormsHost x:Name="NativePreviewHost" Visibility="Collapsed"/>
+         <wv2:WebView2 x:Name="PdfWebView" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+         <WindowsFormsHost x:Name="NativePreviewHost" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
          <ScrollViewer x:Name="TextPreviewScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Visibility="Collapsed" PreviewMouseWheel="PreviewBox_PreviewMouseWheel">
           <Border Background="{DynamicResource DocumentPaper}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" Padding="28" Margin="22,20" MinHeight="340">
            <Border.LayoutTransform><ScaleTransform x:Name="PreviewScaleTransform" ScaleX="1" ScaleY="1"/></Border.LayoutTransform>
@@ -198,31 +190,61 @@
       </Border>
      </Grid>
     </Grid>
-    <Grid x:Name="IndexWorkspace" Grid.Column="1" Margin="30,18,30,20" Visibility="Collapsed">
+    <Grid x:Name="DuplicatesWorkspace" Margin="24,14,24,18" Visibility="Collapsed">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-     <StackPanel><TextBlock Text="Indeks dokumen" FontSize="24" FontWeight="SemiBold"/><TextBlock Text="Tentukan folder yang dapat dicari isinya. Semua proses berjalan di perangkat ini." Foreground="{DynamicResource MutedText}" Margin="0,7,0,22"/></StackPanel>
-     <Border Grid.Row="1" Background="{DynamicResource SearchBoxBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="10" Padding="20" Margin="0,0,0,20">
-      <StackPanel><TextBlock Text="{Binding ContentIndexState}" FontSize="16" FontWeight="SemiBold"/>
-       <TextBlock Text="{Binding ContentIndexSummary}" Foreground="{DynamicResource MutedText}" Margin="0,7,0,14"/>
-       <CheckBox Content="Indeks otomatis di latar belakang" IsChecked="{Binding BackgroundIndexingEnabled, Mode=TwoWay}" Foreground="{DynamicResource MainText}" Margin="0,0,0,8"/>
-       <TextBlock Text="Tetap berjalan saat jendela disembunyikan ke tray. Prioritas rendah; jeda antar dokumen." Foreground="{DynamicResource MutedText}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12"/>
-       <ProgressBar Height="3" IsIndeterminate="True" Foreground="{DynamicResource AccentBlue}" Visibility="{Binding IsContentIndexRunning, Converter={StaticResource BoolToVisConverter}}"/>
-       <StackPanel Orientation="Horizontal" Margin="0,14,0,0"><Button Content="Lanjutkan / perbarui indeks" Click="StartIndex_Click" Background="{DynamicResource ItemSelectedBackground}" Margin="0,0,8,0"/><Button Content="Jeda latar belakang" Click="StopIndex_Click" IsEnabled="{Binding BackgroundIndexingEnabled}"/><Button Content="Tambah folder" Click="AddIndexFolder_Click" Margin="8,0,0,0"/></StackPanel>
+     <DockPanel Margin="0,0,0,14">
+      <Button x:Name="BackToSearchButton" DockPanel.Dock="Right" VerticalAlignment="Top" Click="BackToSearch_Click" Background="{DynamicResource SearchBoxBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" Padding="12,7" ToolTip="Kembali ke Pencarian (Esc)">
+       <StackPanel Orientation="Horizontal">
+        <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE72B;" VerticalAlignment="Center" Margin="0,0,7,0"/>
+        <TextBlock Text="Kembali ke Pencarian" VerticalAlignment="Center" FontSize="12"/>
+       </StackPanel>
+      </Button>
+      <StackPanel>
+       <TextBlock Text="Pencari File Duplikat" FontSize="22" FontWeight="SemiBold"/>
+       <TextBlock Text="Deteksi 3 tahap (Ukuran → Hash parsial → SHA-256 penuh) untuk menghemat ruang disk dengan aman." Foreground="{DynamicResource MutedText}" Margin="0,6,0,0"/>
+      </StackPanel>
+     </DockPanel>
+     <Border Grid.Row="1" Background="{DynamicResource SearchBoxBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="10" Padding="16" Margin="0,0,0,16">
+      <StackPanel>
+       <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBox Text="{Binding DuplicateScanFolder, UpdateSourceTrigger=PropertyChanged}" Background="{DynamicResource ResultsBackground}" Foreground="{DynamicResource MainText}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" Padding="10,7" VerticalContentAlignment="Center"/>
+        <Button Grid.Column="1" Content="Pilih Folder…" Click="BrowseDuplicateFolder_Click" Margin="8,0,0,0"/>
+        <Button Grid.Column="2" Content="Pindai Duplikat" Click="ScanDuplicates_Click" Background="{DynamicResource ItemSelectedBackground}" Margin="8,0,0,0" Visibility="{Binding IsScanningDuplicates, Converter={StaticResource InverseBoolToVisConverter}}"/>
+        <Button Grid.Column="3" Content="Batal" Click="CancelDuplicates_Click" Margin="8,0,0,0" Visibility="{Binding IsScanningDuplicates, Converter={StaticResource BoolToVisConverter}}"/>
+       </Grid>
+       <TextBlock Text="{Binding DuplicateStatusText}" Foreground="{DynamicResource MutedText}" FontSize="11.5" Margin="0,10,0,0"/>
+       <ProgressBar Height="3" IsIndeterminate="True" Foreground="{DynamicResource AccentBlue}" Margin="0,8,0,0" Visibility="{Binding IsScanningDuplicates, Converter={StaticResource BoolToVisConverter}}"/>
       </StackPanel>
      </Border>
-     <Grid Grid.Row="2"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <DockPanel><TextBlock DockPanel.Dock="Top" Text="Folder pencarian" FontWeight="SemiBold" Margin="0,0,0,12"/><Button DockPanel.Dock="Bottom" Content="Hapus folder tambahan terpilih" Click="RemoveIndexFolder_Click" HorizontalAlignment="Left" Margin="0,10,0,0"/>
-       <ListBox x:Name="IndexFolderList" ItemsSource="{Binding ContentFolders}" Background="{DynamicResource ResultsBackground}" Foreground="{DynamicResource MainText}" BorderBrush="{DynamicResource BorderColor}" Padding="8" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
-      </DockPanel>
-      <DockPanel Grid.Column="2"><TextBlock DockPanel.Dock="Top" Text="Dokumen tidak dapat dibaca" FontWeight="SemiBold" Margin="0,0,0,12"/>
-       <ListBox ItemsSource="{Binding ContentIndexErrors}" Background="{DynamicResource ResultsBackground}" BorderBrush="{DynamicResource BorderColor}" Padding="8"><ListBox.ItemTemplate><DataTemplate><StackPanel Margin="0,6"><TextBlock Text="{Binding Key}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource MainText}" ToolTip="{Binding Key}" FontSize="11"/><TextBlock Text="{Binding Value}" Foreground="{DynamicResource MutedText}" TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0"/></StackPanel></DataTemplate></ListBox.ItemTemplate></ListBox>
-      </DockPanel>
-     </Grid>
+     <ListBox Grid.Row="2" ItemsSource="{Binding DuplicateGroups}" Background="{DynamicResource ResultsBackground}" BorderBrush="{DynamicResource BorderColor}" Padding="8" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox.ItemTemplate>
+       <DataTemplate>
+        <Border BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,0,0,1" Padding="8,10">
+         <StackPanel>
+          <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBlue}" Margin="0,0,0,6"/>
+          <ItemsControl ItemsSource="{Binding FilePaths}">
+           <ItemsControl.ItemTemplate>
+            <DataTemplate>
+             <Grid Margin="0,3">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock Text="{Binding}" Foreground="{DynamicResource MainText}" FontSize="11.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding}"/>
+              <Button Grid.Column="1" Content="Buka Lokasi" Tag="{Binding}" Click="DuplicateReveal_Click" Padding="8,3" FontSize="11" Margin="8,0,0,0"/>
+              <Button Grid.Column="2" Content="Recycle Bin" Tag="{Binding}" Click="DuplicateDelete_Click" Padding="8,3" FontSize="11" Margin="6,0,0,0"/>
+             </Grid>
+            </DataTemplate>
+           </ItemsControl.ItemTemplate>
+          </ItemsControl>
+         </StackPanel>
+        </Border>
+       </DataTemplate>
+      </ListBox.ItemTemplate>
+     </ListBox>
     </Grid>
    </Grid>
    <Border Grid.Row="2" BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,1,0,0" Padding="16,0">
     <DockPanel LastChildFill="True">
-     <TextBlock DockPanel.Dock="Right" Text="{Binding StatusText}" FontSize="10.5" Foreground="{DynamicResource MutedText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="440"/>
+     <TextBlock DockPanel.Dock="Right" Text="{Binding StatusText}" FontSize="10.5" Foreground="{DynamicResource MutedText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="440" Cursor="Hand" MouseLeftButtonUp="StatusIndex_Click" ToolTip="Klik untuk membuka pengaturan Indeks"/>
      <TextBlock x:Name="KeyboardHints" Text="↑ ↓  Navigasi     Enter  Buka     Ctrl+Enter  Lokasi     Esc  Tutup" FontSize="10" Foreground="{DynamicResource MutedText}" VerticalAlignment="Center"/>
     </DockPanel>
    </Border>

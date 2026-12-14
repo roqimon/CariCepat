@@ -1,18 +1,23 @@
 ﻿using System;
 using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
 using System.Windows;
 using QuickFind.Presentation.ViewModels;
 using QuickFind.SearchProviders.Applications;
+using QuickFind.SearchProviders.Documents;
 using QuickFind.SearchProviders.Everything;
 using QuickFind.SearchProviders.Native;
 using QuickFind.SearchProviders.Network;
 using QuickFind.BackgroundServices;
 using QuickFind.WindowsIntegration.Hotkeys;
+using QuickFind.WindowsIntegration.Ocr;
 
 namespace QuickFind.Presentation;
 
 public partial class App : System.Windows.Application
 {
+    private const string IpcPipeName = "CariCepat_SingleInstance_IPC_99";
     private static System.Threading.Mutex? _appMutex;
     private NativeFileSearchProvider? _fileSearchProvider;
     private ApplicationSearchProvider? _appProvider;
@@ -23,6 +28,7 @@ public partial class App : System.Windows.Application
     private EverythingSearchProvider? _everythingProvider;
     private BackendManager? _backendManager;
     private CustomFolderSearchProvider? _customFolderProvider;
+    private WindowsOcrTextExtractor? _ocrExtractor;
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private long _lastFallbackHotkeyTicks;
     private CancellationTokenSource? _startupCts;
@@ -40,12 +46,13 @@ public partial class App : System.Windows.Application
         };
 
         // Cegah multiple instance berjalan bersamaan (hanya 1 instance yang boleh aktif)
+        string? startupFolder = ParseFolderArg(e.Args);
         bool createdNew;
         _appMutex = new System.Threading.Mutex(true, "CariCepat_SingleInstance_Mutex_99", out createdNew);
         if (!createdNew)
         {
-            // Jika sudah ada instance lain berjalan, matikan proses kedua
-            AppLogger.Log("Mutex not acquired, another instance running. Shutting down.");
+            ForwardActivationToRunningInstance(startupFolder);
+            AppLogger.Log("Mutex not acquired, forwarded activation to running instance.");
             Shutdown();
             return;
         }
@@ -54,6 +61,12 @@ public partial class App : System.Windows.Application
 
         // Keep app alive even when main window is hidden
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+        var settings = Services.SettingsService.Load();
+        _ocrExtractor = new WindowsOcrTextExtractor();
+        DocumentTextExtractor.OptionalImageOcrExtractor = _ocrExtractor.ExtractImageText;
+        DocumentTextExtractor.OptionalPdfPageOcrExtractor = _ocrExtractor.ExtractPdfPageText;
+        DocumentTextExtractor.EnableOcrExtraction = settings.EnableOcrIndexing;
 
         // 1. Start Everything first. The native whole-drive index stays dormant while
         // Everything is available, avoiding a second full copy of the file tree in RAM.
@@ -80,8 +93,11 @@ public partial class App : System.Windows.Application
         _customFolderProvider = new CustomFolderSearchProvider();
 
         // 2. Create Search Window
-        var settings = Services.SettingsService.Load();
         _viewModel = new MainSearchViewModel(_fileSearchProvider, _appProvider, _everythingProvider, _customFolderProvider);
+        if (!string.IsNullOrWhiteSpace(startupFolder) && Directory.Exists(startupFolder))
+        {
+            _viewModel.ActiveScopeFolder = startupFolder;
+        }
         _mainWindow = new MainWindow
         {
             DataContext = _viewModel
@@ -90,7 +106,12 @@ public partial class App : System.Windows.Application
 
         // Create the native window even in tray mode so RegisterHotKey has a valid HWND.
         _mainWindow.Show();
-        if (settings.StartMinimized) _mainWindow.Hide();
+        if (settings.StartMinimized && string.IsNullOrWhiteSpace(startupFolder))
+            _mainWindow.Hide();
+        else if (!string.IsNullOrWhiteSpace(startupFolder))
+            _mainWindow.ShowAndFocus();
+
+        StartIpcServer(startupCts.Token);
 
         InitializeTrayIcon();
 
@@ -116,12 +137,19 @@ public partial class App : System.Windows.Application
         {
             Dispatcher.Invoke(() =>
             {
+                DocumentTextExtractor.EnableOcrExtraction = newSettings.EnableOcrIndexing;
                 var hotkey = newSettings.GetHotkeyTuple();
                 ApplyHotkeySettings(newSettings);
                 bool registered = _mainWindow?.ReconfigureGlobalHotkey(hotkey.vkCode, hotkey.alt, hotkey.ctrl, hotkey.shift, hotkey.win) == true;
                 ConfigureFallbackHotkeyLayers(!registered);
                 _viewModel?.RefreshConfiguredCustomFolders();
+                if (_viewModel != null)
+                {
+                    _viewModel.ResultSourceFilter = newSettings.DefaultSourceFilter;
+                    _viewModel.ActiveCategoryFilter = newSettings.DefaultCategoryFilter;
+                }
                 _mainWindow?.UpdateHotkeyBadge();
+                _mainWindow?.ApplyCurrentTheme();
             });
         };
 
@@ -171,8 +199,11 @@ public partial class App : System.Windows.Application
         menu.Items.Add("Buka QuickFind", null, (s, e) => Dispatcher.Invoke(() => _mainWindow?.ToggleVisibility()));
         menu.Items.Add("Pengaturan...", null, (s, e) => Dispatcher.Invoke(() =>
         {
-            var win = new SettingsWindow();
+            var win = new SettingsWindow(_viewModel);
+            if (_mainWindow is { IsVisible: true })
+                win.Owner = _mainWindow;
             win.ShowDialog();
+            _mainWindow?.ApplyCurrentTheme();
         }));
         var indexingItem = new System.Windows.Forms.ToolStripMenuItem();
         menu.Opening += (_, _) => indexingItem.Text = _viewModel?.BackgroundIndexingEnabled == true
@@ -203,6 +234,7 @@ public partial class App : System.Windows.Application
         _keyboardHook?.Dispose();
         _fileSearchProvider?.Dispose();
         _viewModel?.Dispose();
+        _ocrExtractor?.Dispose();
         _everythingProvider?.Dispose();
         _backendManager?.Dispose();
         try
@@ -218,5 +250,63 @@ public partial class App : System.Windows.Application
             _appMutex = null;
         }
         base.OnExit(e);
+    }
+
+    private static string? ParseFolderArg(string[] args)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i].Equals("--folder", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                return args[i + 1].Trim('"');
+            if (args[i].StartsWith("--folder=", StringComparison.OrdinalIgnoreCase))
+                return args[i][9..].Trim('"');
+        }
+        return null;
+    }
+
+    private static void ForwardActivationToRunningInstance(string? folder)
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", IpcPipeName, PipeDirection.Out);
+            client.Connect(800);
+            using var writer = new StreamWriter(client) { AutoFlush = true };
+            writer.WriteLine(string.IsNullOrWhiteSpace(folder) ? "SHOW" : "FOLDER|" + folder);
+        }
+        catch { }
+    }
+
+    private void StartIpcServer(CancellationToken token)
+    {
+        _ = Task.Run(async () =>
+        {
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    using var server = new NamedPipeServerStream(IpcPipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                    await server.WaitForConnectionAsync(token).ConfigureAwait(false);
+                    using var reader = new StreamReader(server);
+                    string? line = await reader.ReadLineAsync(token).ConfigureAwait(false);
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+
+                    Dispatcher.Invoke(() =>
+                    {
+                        if (line.StartsWith("FOLDER|", StringComparison.Ordinal) && _viewModel != null)
+                        {
+                            string folder = line[7..].Trim();
+                            if (Directory.Exists(folder))
+                            {
+                                _viewModel.ActiveScopeFolder = folder;
+                                _viewModel.IsContentIndexingEnabled = true;
+                            }
+                        }
+                        _mainWindow?.ShowAndFocus();
+                    });
+                }
+                catch (OperationCanceledException) { break; }
+                catch { await Task.Delay(250, token).ConfigureAwait(false); }
+            }
+        }, token);
     }
 }

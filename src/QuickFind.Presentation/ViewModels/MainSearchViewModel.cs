@@ -35,19 +35,174 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
     private System.Threading.Timer? _contentIndexRefreshTimer;
     private volatile bool _disposed;
     private CancellationTokenSource? _searchCts;
+    private CancellationTokenSource? _duplicateCts;
 
-    public string ContentKeyword => string.Join(" ", (QueryText ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)
-        .Where(t => !(t.StartsWith('.') && t.Length > 1 && !t.Contains('/') && !t.Contains('\\') && !t.Contains('|'))));
+    public string ContentKeyword => SearchQueryParser.Parse(QueryText).ContentKeyword;
+
+    private string? _activeScopeFolder;
+    public string? ActiveScopeFolder
+    {
+        get => _activeScopeFolder;
+        set
+        {
+            string? normalized = string.IsNullOrWhiteSpace(value) ? null : Path.GetFullPath(value);
+            if (string.Equals(_activeScopeFolder, normalized, StringComparison.OrdinalIgnoreCase)) return;
+            _activeScopeFolder = normalized;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasActiveScopeFolder));
+            OnPropertyChanged(nameof(ActiveScopeLabel));
+            TriggerSearchDebounced();
+        }
+    }
+    public bool HasActiveScopeFolder => !string.IsNullOrWhiteSpace(_activeScopeFolder);
+    public string ActiveScopeLabel
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_activeScopeFolder)) return string.Empty;
+            string name = Path.GetFileName(_activeScopeFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            return string.IsNullOrEmpty(name) ? _activeScopeFolder : name;
+        }
+    }
+
+    private IntPtr _targetFileDialogHandle;
+    public IntPtr TargetFileDialogHandle
+    {
+        get => _targetFileDialogHandle;
+        set
+        {
+            if (_targetFileDialogHandle == value) return;
+            _targetFileDialogHandle = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasTargetFileDialog));
+        }
+    }
+    public bool HasTargetFileDialog => _targetFileDialogHandle != IntPtr.Zero;
+
+    public ObservableCollection<DuplicateFileGroup> DuplicateGroups { get; } = new();
+    private string _duplicateScanFolder = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+    public string DuplicateScanFolder
+    {
+        get => _duplicateScanFolder;
+        set { if (_duplicateScanFolder == value) return; _duplicateScanFolder = value; OnPropertyChanged(); }
+    }
+    private string _duplicateStatusText = "Pilih folder lalu klik Pindai Duplikat.";
+    public string DuplicateStatusText
+    {
+        get => _duplicateStatusText;
+        set { if (_duplicateStatusText == value) return; _duplicateStatusText = value; OnPropertyChanged(); }
+    }
+    private bool _isScanningDuplicates;
+    public bool IsScanningDuplicates
+    {
+        get => _isScanningDuplicates;
+        private set { if (_isScanningDuplicates == value) return; _isScanningDuplicates = value; OnPropertyChanged(); }
+    }
+
+    public async Task ScanDuplicatesAsync(string? folder = null)
+    {
+        string target = string.IsNullOrWhiteSpace(folder) ? DuplicateScanFolder : folder;
+        if (string.IsNullOrWhiteSpace(target) || !Directory.Exists(target))
+        {
+            DuplicateStatusText = "Folder tidak ditemukan.";
+            return;
+        }
+        DuplicateScanFolder = target;
+        _duplicateCts?.Cancel();
+        _duplicateCts = new CancellationTokenSource();
+        var token = _duplicateCts.Token;
+
+        IsScanningDuplicates = true;
+        DuplicateGroups.Clear();
+        DuplicateStatusText = $"Memindai duplikat di {target}…";
+
+        try
+        {
+            var progress = new Progress<string>(msg => DuplicateStatusText = msg);
+            var groups = await DuplicateFinderService.FindDuplicatesAsync(new[] { target }, minSizeBytes: 1, progress, token);
+            if (token.IsCancellationRequested) return;
+            foreach (var g in groups) DuplicateGroups.Add(g);
+            long totalWasted = groups.Sum(g => g.WastedBytes);
+            DuplicateStatusText = groups.Count == 0
+                ? "Tidak ditemukan file duplikat."
+                : $"Ditemukan {groups.Count} grup duplikat (potensi hemat {DuplicateFileGroup.FormatBytes(totalWasted)}).";
+        }
+        catch (OperationCanceledException)
+        {
+            DuplicateStatusText = "Pemindaian duplikat dibatalkan.";
+        }
+        catch (Exception ex)
+        {
+            DuplicateStatusText = $"Gagal memindai duplikat: {ex.Message}";
+        }
+        finally
+        {
+            IsScanningDuplicates = false;
+        }
+    }
+
+    public void CancelDuplicateScan() => _duplicateCts?.Cancel();
+
+    public void ExportCurrentResults(string outputPath)
+    {
+        var items = Results.Select(r => r.Item).ToList();
+        SearchResultExporter.Export(outputPath, items, QueryText ?? string.Empty);
+        StatusText = $"Berhasil mengekspor {items.Count} hasil ke {Path.GetFileName(outputPath)}";
+    }
     private readonly System.Threading.Timer _incrementalTimer;
     private int _contentErrors;
     private string _queryText = "";
     private string? _lastPublishedQuery;
     public bool IsSearching { get; private set; }
-    private string _resultSourceFilter = "Semua";
+    private string _resultSourceFilter = NormalizeSourceFilter(Services.SettingsService.Current.DefaultSourceFilter);
     public string ResultSourceFilter
     {
         get => _resultSourceFilter;
-        set { if (_resultSourceFilter == value) return; _resultSourceFilter = value; OnPropertyChanged(); RefreshSearchResults(); }
+        set
+        {
+            string normalized = NormalizeSourceFilter(value);
+            if (_resultSourceFilter == normalized) return;
+            _resultSourceFilter = normalized;
+            if (normalized == "Isi" && !_isContentIndexingEnabled)
+            {
+                _isContentIndexingEnabled = true;
+                OnPropertyChanged(nameof(IsContentIndexingEnabled));
+            }
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasActiveSearchFilter));
+            OnPropertyChanged(nameof(ActiveSearchFilterLabel));
+            RefreshSearchResults();
+        }
+    }
+    public bool HasActiveSearchFilter => _resultSourceFilter != "Semua" || _activeCategoryFilter != "Semua";
+    public string ActiveSearchFilterLabel
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (_resultSourceFilter == "Nama") parts.Add("Nama file");
+            else if (_resultSourceFilter == "Isi") parts.Add("Isi dokumen");
+            if (_activeCategoryFilter != "Semua") parts.Add(_activeCategoryFilter);
+            return string.Join(" • ", parts);
+        }
+    }
+    private static string NormalizeSourceFilter(string? value) => value switch
+    {
+        "Nama" or "Isi" => value,
+        _ => "Semua"
+    };
+    private static string NormalizeCategoryFilter(string? value) => value switch
+    {
+        "Dokumen" or "Folder" or "Aplikasi" or "File" => value,
+        _ => "Semua"
+    };
+    public void ResetSearchFilters()
+    {
+        ResultSourceFilter = "Semua";
+        ActiveCategoryFilter = "Semua";
+        Services.SettingsService.Current.DefaultSourceFilter = "Semua";
+        Services.SettingsService.Current.DefaultCategoryFilter = "Semua";
+        Services.SettingsService.Save(Services.SettingsService.Current);
     }
     public bool IsContentIndexRunning => _contentIndexer.IsRunning;
     public string ContentIndexState => _contentIndexer.IsRunning ? _contentIndexer.CurrentStage : BackgroundIndexingEnabled ? "Pemantauan latar belakang aktif" : "Indeks dijeda";
@@ -59,6 +214,7 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(IsContentIndexRunning)); OnPropertyChanged(nameof(ContentIndexState));
         OnPropertyChanged(nameof(ContentIndexSummary)); OnPropertyChanged(nameof(ContentIndexErrors));
     }
+    public DocumentContent? TryLoadCachedDocument(string path) => _contentIndexer.TryLoadCurrentContent(path);
     private bool _backgroundIndexingEnabled = Services.SettingsService.Current.BackgroundIndexingEnabled;
     public bool BackgroundIndexingEnabled
     {
@@ -204,16 +360,19 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    private string _activeCategoryFilter = "Semua";
+    private string _activeCategoryFilter = NormalizeCategoryFilter(Services.SettingsService.Current.DefaultCategoryFilter);
     public string ActiveCategoryFilter
     {
         get => _activeCategoryFilter;
         set
         {
-            if (_activeCategoryFilter != value)
+            string normalized = NormalizeCategoryFilter(value);
+            if (_activeCategoryFilter != normalized)
             {
-                _activeCategoryFilter = value;
+                _activeCategoryFilter = normalized;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(HasActiveSearchFilter));
+                OnPropertyChanged(nameof(ActiveSearchFilterLabel));
                 TriggerSearchDebounced();
             }
         }
@@ -249,7 +408,7 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
                         _contentIndexer.StartBackgroundIndexing(Volatile.Read(ref _contentIndexFolders));
             }
             catch (ObjectDisposedException) { }
-        }, null, contentIndexer == null ? TimeSpan.FromSeconds(60) : Timeout.InfiniteTimeSpan, TimeSpan.FromSeconds(60));
+        }, null, contentIndexer == null ? TimeSpan.FromMinutes(15) : Timeout.InfiniteTimeSpan, TimeSpan.FromMinutes(15));
         // Injected indexers are test-owned; production indexing starts without opening Cek isi.
         if (contentIndexer == null && BackgroundIndexingEnabled)
             _contentIndexer.StartBackgroundIndexing(_contentIndexFolders);
@@ -318,22 +477,36 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
     }
 
     private async Task<IReadOnlyList<SearchResultItem>> SearchFilesAsync(
-        IReadOnlyList<string> queries,
-        IReadOnlyCollection<string>? allowedExtensions,
+        ParsedSearchQuery parsed,
         int maxResults,
         CancellationToken cancellationToken)
     {
-        var nativeTask = _fileSearchProvider.SearchMultiAsync(queries, allowedExtensions, maxResults, cancellationToken);
-        if (_secondaryFileSearchProvider == null)
+        int candidateLimit = parsed.ScopePaths.Count > 0 || parsed.HasMetadataFilters
+            ? Math.Max(maxResults * 5, 200)
+            : maxResults;
+        var nativeQueries = parsed.OrClauses.Count > 0 ? parsed.OrClauses : new[] { string.Empty };
+        var nativeTask = _fileSearchProvider.SearchMultiAsync(nativeQueries, parsed.AllowedExtensions, candidateLimit, cancellationToken);
+        var scopedDirectTask = parsed.ScopePaths.Count > 0
+            ? EnumerateScopedMatchesAsync(parsed, candidateLimit, cancellationToken)
+            : Task.FromResult<IReadOnlyList<SearchResultItem>>(Array.Empty<SearchResultItem>());
+
+        IReadOnlyList<SearchResultItem> everythingResults = Array.Empty<SearchResultItem>();
+        if (_secondaryFileSearchProvider != null)
         {
-            return await nativeTask;
+            var everythingClauses = nativeQueries.Select(parsed.ToEverythingQuery).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var everythingTask = _secondaryFileSearchProvider.SearchMultiAsync(everythingClauses, parsed.AllowedExtensions, candidateLimit, cancellationToken);
+            await Task.WhenAll(nativeTask, everythingTask, scopedDirectTask);
+            everythingResults = everythingTask.Result;
+        }
+        else
+        {
+            await Task.WhenAll(nativeTask, scopedDirectTask);
         }
 
-        var everythingTask = _secondaryFileSearchProvider.SearchMultiAsync(queries, allowedExtensions, maxResults, cancellationToken);
-        await Task.WhenAll(nativeTask, everythingTask);
-
         return nativeTask.Result
-            .Concat(everythingTask.Result)
+            .Concat(everythingResults)
+            .Concat(scopedDirectTask.Result)
+            .Where(parsed.MatchesResult)
             .GroupBy(r => r.FullPath, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.OrderByDescending(r => r.Score).First())
             .OrderByDescending(r => r.Score)
@@ -341,7 +514,68 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
             .ToList();
     }
 
-    private bool _isContentIndexingEnabled = false;
+    private static Task<IReadOnlyList<SearchResultItem>> EnumerateScopedMatchesAsync(
+        ParsedSearchQuery parsed, int maxResults, CancellationToken cancellationToken) =>
+        Task.Run<IReadOnlyList<SearchResultItem>>(() =>
+        {
+            var results = new List<SearchResultItem>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var options = new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System
+            };
+
+            foreach (string scope in parsed.ScopePaths)
+            {
+                if (!Directory.Exists(scope)) continue;
+                int visited = 0;
+                foreach (string entryPath in Directory.EnumerateFileSystemEntries(scope, "*", options))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (++visited > 5000 || results.Count >= maxResults) break;
+                    if (!seen.Add(entryPath)) continue;
+
+                    bool isDir = Directory.Exists(entryPath);
+                    if (parsed.FolderOnly && !isDir) continue;
+                    string name = Path.GetFileName(entryPath);
+                    if (parsed.OrClauses.Count > 0 &&
+                        !parsed.OrClauses.Any(clause =>
+                            clause.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                                  .All(tok => name.Contains(tok, StringComparison.OrdinalIgnoreCase) ||
+                                              entryPath.Contains(tok, StringComparison.OrdinalIgnoreCase))))
+                    {
+                        continue;
+                    }
+
+                    ulong size = 0;
+                    DateTime modified = DateTime.MinValue;
+                    try
+                    {
+                        if (isDir) modified = Directory.GetLastWriteTime(entryPath);
+                        else { var fi = new FileInfo(entryPath); size = (ulong)fi.Length; modified = fi.LastWriteTime; }
+                    }
+                    catch { }
+
+                    var item = new SearchResultItem
+                    {
+                        Title = name,
+                        Subtitle = entryPath,
+                        FullPath = entryPath,
+                        Type = isDir ? SearchResultType.Folder : SearchResultType.File,
+                        FileSize = size,
+                        DateModified = modified == DateTime.MinValue ? null : modified,
+                        Score = 550
+                    };
+                    if (parsed.MatchesResult(item)) results.Add(item);
+                }
+            }
+            return results;
+        }, cancellationToken);
+
+    private bool _isContentIndexingEnabled = Services.SettingsService.Current.ContentSearchEnabled
+        || NormalizeSourceFilter(Services.SettingsService.Current.DefaultSourceFilter) == "Isi";
     public bool IsContentIndexingEnabled
     {
         get => _isContentIndexingEnabled;
@@ -351,6 +585,8 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
             if (_isContentIndexingEnabled != value)
             {
                 _isContentIndexingEnabled = value;
+                Services.SettingsService.Current.ContentSearchEnabled = value;
+                Services.SettingsService.Save(Services.SettingsService.Current);
                 OnPropertyChanged();
                 if (!string.IsNullOrWhiteSpace(QueryText))
                 {
@@ -387,109 +623,37 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
 
                 // Mode Full-Text Content Search dikontrol sepenuhnya oleh toggle Cek Isi (IsContentIndexingEnabled)
                 bool isContentSearch = IsContentIndexingEnabled && ResultSourceFilter != "Nama";
-                string contentKeyword = isContentSearch ? ContentKeyword : "";
-
-                // Cek apakah user ingin filter khusus FOLDER (karakter '\' murni)
-                bool folderOnly = !isContentSearch && rawQuery.Contains('\\');
-
-                // Tokenisasi awal untuk mengekstrak filter ekstensi / kategori pintar
-                var rawTokens = rawQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                HashSet<string>? allowedExtensions = null;
-                string? filterDisplayLabel = null;
-                var remainingTokens = new List<string>();
-
-                foreach (var t in rawTokens)
+                var parsedQuery = SearchQueryParser.Parse(rawQuery);
+                if (!string.IsNullOrWhiteSpace(_activeScopeFolder) &&
+                    !parsedQuery.ScopePaths.Contains(_activeScopeFolder, StringComparer.OrdinalIgnoreCase))
                 {
-                    string low = t.ToLowerInvariant();
-                    // Deteksi awalan titik (misal .excel, .pdf) ATAU keyword kategori eksplisit
-                    if (low.StartsWith('.') && low.Length > 1 && !low.Contains('\\') && !low.Contains('/') && !low.Contains('|'))
+                    var scopes = parsedQuery.ScopePaths.Concat(new[] { _activeScopeFolder }).ToArray();
+                    parsedQuery = new ParsedSearchQuery
                     {
-                        string extName = low.TrimStart('.');
-                        if (extName is "excel" or "xls" or "xlsx" or "sheet")
-                        {
-                            allowedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".xlsx", ".xls", ".xlsm", ".xlsb", ".csv" };
-                            filterDisplayLabel = "Excel/Spreadsheet";
-                        }
-                        else if (extName is "word" or "doc" or "docx" or "dokumen")
-                        {
-                            allowedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".docx", ".doc", ".rtf" };
-                            filterDisplayLabel = "Word/Dokumen";
-                        }
-                        else if (extName is "ppt" or "pptx" or "powerpoint" or "slide")
-                        {
-                            allowedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".pptx", ".ppt" };
-                            filterDisplayLabel = "PowerPoint";
-                        }
-                        else if (extName is "gambar" or "foto" or "image" or "img")
-                        {
-                            allowedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp" };
-                            filterDisplayLabel = "Gambar/Foto";
-                        }
-                        else if (extName is "teks" or "txt" or "text")
-                        {
-                            allowedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".txt", ".log", ".md" };
-                            filterDisplayLabel = "Teks";
-                        }
-                        else
-                        {
-                            // Ekstensi spesifik persis (misal .pdf, .csv, .zip)
-                            allowedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { low };
-                            filterDisplayLabel = "*" + low;
-                        }
-                    }
-                    else
-                    {
-                        remainingTokens.Add(t);
-                    }
+                        RawQuery = parsedQuery.RawQuery,
+                        OrClauses = parsedQuery.OrClauses,
+                        ContentKeyword = parsedQuery.ContentKeyword,
+                        AllowedExtensions = parsedQuery.AllowedExtensions,
+                        FilterDisplayLabel = parsedQuery.FilterDisplayLabel,
+                        FolderOnly = parsedQuery.FolderOnly,
+                        ExcludeTerms = parsedQuery.ExcludeTerms,
+                        ScopePaths = scopes,
+                        MinSizeBytes = parsedQuery.MinSizeBytes,
+                        MaxSizeBytes = parsedQuery.MaxSizeBytes,
+                        ModifiedAfter = parsedQuery.ModifiedAfter,
+                        ModifiedBefore = parsedQuery.ModifiedBefore,
+                        RegexPattern = parsedQuery.RegexPattern,
+                        CompiledRegex = parsedQuery.CompiledRegex
+                    };
                 }
 
-                // Bangun query string tanpa token ekstensi, bersihkan tanda backslash '\'
-                string queryCleaned = string.Join(" ", remainingTokens).Replace('\\', ' ').Trim();
-
-                // Parsing cabang OR menggunakan '/', '|', atau kata 'or'
-                // Contoh: "afs / firespuression" -> ["afs", "firespuression"]
-                // Contoh: "a / b / c" -> ["a", "b", "c"]
-                // Contoh: "afs or firespuression" -> ["afs", "firespuression"]
-                var orQueries = new List<string>();
-                if (!string.IsNullOrWhiteSpace(queryCleaned))
-                {
-                    // Split berdasarkan '/' atau '|'
-                    var slashSplit = queryCleaned.Split(new[] { '/', '|' }, StringSplitOptions.RemoveEmptyEntries);
-                    foreach (var part in slashSplit)
-                    {
-                        // Split lagi jika di dalam part terdapat kata " or " sebagai pemisah
-                        var tokensInPart = part.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                        var currentClause = new List<string>();
-
-                        foreach (var w in tokensInPart)
-                        {
-                            if (w.Equals("or", StringComparison.OrdinalIgnoreCase))
-                            {
-                                if (currentClause.Count > 0)
-                                {
-                                    orQueries.Add(string.Join(" ", currentClause));
-                                    currentClause.Clear();
-                                }
-                            }
-                            else
-                            {
-                                currentClause.Add(w);
-                            }
-                        }
-
-                        if (currentClause.Count > 0)
-                        {
-                            orQueries.Add(string.Join(" ", currentClause));
-                        }
-                    }
-                }
-
-                if (orQueries.Count == 0 && !string.IsNullOrWhiteSpace(queryCleaned))
-                {
-                    orQueries.Add(queryCleaned);
-                }
-
-                string singleQuery = orQueries.Count > 0 ? orQueries[0] : "";
+                string contentKeyword = isContentSearch ? parsedQuery.ContentKeyword : "";
+                bool folderOnly = !isContentSearch && parsedQuery.FolderOnly;
+                var allowedExtensions = parsedQuery.AllowedExtensions;
+                string? filterDisplayLabel = parsedQuery.FilterDisplayLabel;
+                var orQueries = parsedQuery.OrClauses;
+                string singleQuery = parsedQuery.PrimaryClause;
+                string queryCleaned = string.Join(" ", orQueries);
 
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 Task<IReadOnlyList<SearchResultItem>> appTask;
@@ -504,32 +668,51 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
                     // Start full-text work only after the fast name-search results have been published.
                     startContentSearch = contentToken => Task.Run(async () =>
                     {
-                        // A short incremental query must not scan the complete text corpus while
-                        // the user is still typing; filename results remain immediate.
-                        if (DocumentMatcher.Normalize(contentKeyword).EnumerateRunes().Count() < 3)
+                        var contentParsed = ContentQueryEvaluator.Parse(contentKeyword);
+                        if (!contentParsed.HasMinimumLength)
                             return (IReadOnlyList<SearchResultItem>)Array.Empty<SearchResultItem>();
                         await Task.Delay(250, contentToken);
                         Interlocked.Exchange(ref _contentErrors, 0);
-                        var roots = Volatile.Read(ref _contentIndexFolders);
-                        var cachedResults = _contentIndexer.SearchCachedContent(contentKeyword, 25, roots, contentToken);
-                        var priority = await SearchFilesAsync(orQueries, DocumentTextExtractor.SupportedExtensions.ToArray(), 100, contentToken);
-                        var candidates = ContentCandidateEnumerator.Enumerate(roots,
+
+                        var configuredRoots = Volatile.Read(ref _contentIndexFolders);
+                        var searchRoots = parsedQuery.ScopePaths.Count > 0
+                            ? parsedQuery.ScopePaths.Where(Directory.Exists).ToArray()
+                            : configuredRoots;
+
+                        var cachedResults = _contentIndexer.SearchCachedContent(contentKeyword, 25, searchRoots, contentToken)
+                            .Where(parsedQuery.MatchesResult)
+                            .ToList();
+
+                        var priority = await SearchFilesAsync(parsedQuery, 100, contentToken);
+                        var candidates = ContentCandidateEnumerator.Enumerate(searchRoots,
                             priority.Select(r => r.FullPath).Concat(_customFolderProvider.GetIndexedFilePaths()), contentToken,
                             (_, _) => Interlocked.Increment(ref _contentErrors))
-                            .Where(path => !_contentIndexer.HasCurrentEntry(path) ||
-                                !roots.Any(root => BackgroundContentIndexer.IsPathWithinFolder(path, root)));
+                            .Where(path =>
+                                (parsedQuery.AllowedExtensions == null || parsedQuery.AllowedExtensions.Contains(Path.GetExtension(path))) &&
+                                (parsedQuery.ScopePaths.Count == 0 || parsedQuery.ScopePaths.Any(s => BackgroundContentIndexer.IsPathWithinFolder(path, s))) &&
+                                (!_contentIndexer.HasCurrentEntry(path) ||
+                                 !configuredRoots.Any(root => BackgroundContentIndexer.IsPathWithinFolder(path, root))));
+
                         int remaining = Math.Max(0, 25 - cachedResults.Count);
                         var liveResults = remaining > 0
-                            ? await _fullTextProvider.SearchContentAsync(candidates, contentKeyword, remaining, contentToken)
-                            : Array.Empty<SearchResultItem>();
+                            ? (await _fullTextProvider.SearchContentAsync(candidates, contentKeyword, remaining * 2, contentToken))
+                                .Where(parsedQuery.MatchesResult)
+                                .Take(remaining)
+                                .ToList()
+                            : new List<SearchResultItem>();
+
                         return (IReadOnlyList<SearchResultItem>)cachedResults.Concat(liveResults)
                             .GroupBy(r => r.FullPath, StringComparer.OrdinalIgnoreCase)
-                            .Select(g => g.First()).Take(25).ToList();
+                            .Select(g => g.OrderByDescending(x => x.Score).First())
+                            .OrderByDescending(r => r.Score)
+                            .Take(25)
+                            .ToList();
                     }, contentToken);
 
-                    appTask = _appProvider.SearchAsync(singleQuery, 5, token);
-                    settingsTask = _settingsProvider.SearchAsync(singleQuery, 5, token);
-                    fileTask = SearchFilesAsync(orQueries, null, 30, token);
+                    bool skipApps = parsedQuery.HasMetadataFilters || allowedExtensions != null;
+                    appTask = skipApps ? Task.FromResult<IReadOnlyList<SearchResultItem>>(Array.Empty<SearchResultItem>()) : _appProvider.SearchAsync(singleQuery, 5, token);
+                    settingsTask = skipApps ? Task.FromResult<IReadOnlyList<SearchResultItem>>(Array.Empty<SearchResultItem>()) : _settingsProvider.SearchAsync(singleQuery, 5, token);
+                    fileTask = SearchFilesAsync(parsedQuery, 30, token);
                     customFolderTask = _customFolderProvider.SearchAsync(singleQuery, 20, token);
                 }
                 else if (folderOnly)
@@ -537,22 +720,21 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
                     appTask = Task.FromResult<IReadOnlyList<SearchResultItem>>(Array.Empty<SearchResultItem>());
                     settingsTask = Task.FromResult<IReadOnlyList<SearchResultItem>>(Array.Empty<SearchResultItem>());
                     customFolderTask = Task.FromResult<IReadOnlyList<SearchResultItem>>(Array.Empty<SearchResultItem>());
-                    fileTask = SearchFilesAsync(orQueries, allowedExtensions, 50, token);
+                    fileTask = SearchFilesAsync(parsedQuery, 50, token);
                 }
-                else if (allowedExtensions != null)
+                else if (allowedExtensions != null || parsedQuery.HasMetadataFilters)
                 {
                     appTask = Task.FromResult<IReadOnlyList<SearchResultItem>>(Array.Empty<SearchResultItem>());
                     settingsTask = Task.FromResult<IReadOnlyList<SearchResultItem>>(Array.Empty<SearchResultItem>());
                     int limit = (orQueries.Count == 0) ? 100 : 50;
-                    fileTask = SearchFilesAsync(orQueries, allowedExtensions, limit, token);
+                    fileTask = SearchFilesAsync(parsedQuery, limit, token);
                     customFolderTask = _customFolderProvider.SearchAsync(singleQuery, 20, token);
                 }
                 else
                 {
-                    // Jika multi-OR, jalankan app & settings search dengan kata pertama saja jika ada
                     appTask = _appProvider.SearchAsync(singleQuery, 5, token);
                     settingsTask = _settingsProvider.SearchAsync(singleQuery, 5, token);
-                    fileTask = SearchFilesAsync(orQueries, null, 30, token);
+                    fileTask = SearchFilesAsync(parsedQuery, 30, token);
                     customFolderTask = _customFolderProvider.SearchAsync(singleQuery, 20, token);
                 }
 
@@ -562,7 +744,7 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
                     token.ThrowIfCancellationRequested();
                     var apps = await appTask;
                     var settings = await settingsTask;
-                    var files = (await fileTask).Concat(await customFolderTask).ToList();
+                    var files = (await fileTask).Concat(await customFolderTask).Where(parsedQuery.MatchesResult).ToList();
                     AppLogger.Log($"Search query='{rawQuery}', appResults={apps.Count}, settingsResults={settings.Count}, fileResults={files.Count}");
                     return apps.Concat(settings).Concat(files).ToList();
                 }
@@ -576,16 +758,9 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
                         "Nama" => r.MatchCount == 0,
                         _ => true
                     }).ToArray();
-                    var filteredFiles = candidates.Where(r => r.Type == SearchResultType.File || r.Type == SearchResultType.Folder);
-                    if (folderOnly)
-                    {
-                        filteredFiles = filteredFiles.Where(r => r.Type == SearchResultType.Folder);
-                    }
-                    else if (allowedExtensions != null)
-                    {
-                        filteredFiles = filteredFiles.Where(r =>
-                            r.Type == SearchResultType.File && allowedExtensions.Contains(Path.GetExtension(r.FullPath)));
-                    }
+                    var filteredFiles = candidates
+                        .Where(r => r.Type == SearchResultType.File || r.Type == SearchResultType.Folder)
+                        .Where(parsedQuery.MatchesResult);
 
                     var appSettings = Services.SettingsService.Current;
                     if (appSettings.ExtensionFilterMode != Services.ExtensionFilterMode.All)
@@ -612,7 +787,7 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
                         .Select(g => g.OrderByDescending(r => r.Score).First())
                         .OrderByDescending(r => r.Type == SearchResultType.Application || r.Type == SearchResultType.WindowsSetting ? 1 : 0)
                         .ThenByDescending(r => r.Score)
-                        .Take(string.IsNullOrWhiteSpace(queryCleaned) && allowedExtensions != null ? 100 : 30)
+                        .Take(string.IsNullOrWhiteSpace(queryCleaned) && (allowedExtensions != null || parsedQuery.HasMetadataFilters || HasActiveScopeFolder) ? 100 : 30)
                         .ToList();
 
                     bool searchComplete = !isContentSearch || contentPhaseComplete;
@@ -727,6 +902,8 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
         lock (_indexSchedulingLock) { _disposed = true; _incrementalTimer.Dispose(); }
         _searchCts?.Cancel();
         _searchCts?.Dispose();
+        _duplicateCts?.Cancel();
+        _duplicateCts?.Dispose();
         lock (_contentIndexRefreshLock)
         {
             _contentIndexRefreshTimer?.Dispose();

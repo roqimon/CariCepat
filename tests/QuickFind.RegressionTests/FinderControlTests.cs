@@ -67,7 +67,8 @@ public sealed class FinderControlTests
                 window = new MainWindow(); // Deliberately never shown: no global hotkeys or user settings saved.
                 var mode = typeof(MainWindow).GetMethod("UpdateWindowWidth", BindingFlags.Instance | BindingFlags.NonPublic)!;
                 mode.Invoke(window, new object[] { false });
-                Assert.IsTrue(window.Width <= 600 && window.MinWidth <= window.Width, "Compact mode must fit the reference floating launcher.");
+                Assert.IsTrue(window.Width >= 640 && window.Width <= SystemParameters.WorkArea.Width && window.MinWidth <= window.Width,
+                    "Compact mode must be wide enough for a full-length, uncluttered search bar.");
                 mode.Invoke(window, new object[] { true });
                 Assert.IsTrue(window.ShowInTaskbar, "Expanded mode must be a normal discoverable document window.");
                 Assert.IsFalse(window.Topmost, "Expanded reading should not cover other apps permanently.");

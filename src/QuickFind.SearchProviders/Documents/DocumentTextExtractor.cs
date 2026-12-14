@@ -1,6 +1,9 @@
 using System.IO.Compression;
+using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using ExcelDataReader;
 using QuickFind.ApplicationCore.Models;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
@@ -10,10 +13,38 @@ namespace QuickFind.SearchProviders.Documents;
 /// <summary>One extractor for live search, indexing and Finder. No snippet truncation.</summary>
 public static class DocumentTextExtractor
 {
-    public const int Version = 2;
+    public const int Version = 3;
     public const long MaxFileSizeBytes = 25L * 1024 * 1024;
+    private const int MaxZipEntriesToInspect = 200;
+    private const long MaxZipEntryUncompressedBytes = 10L * 1024 * 1024;
+
+    static DocumentTextExtractor()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    }
+
+    public static bool EnableOcrExtraction { get; set; }
+    public static Func<string, CancellationToken, string?>? OptionalImageOcrExtractor { get; set; }
+    public static Func<string, int, CancellationToken, string?>? OptionalPdfPageOcrExtractor { get; set; }
+
     public static readonly IReadOnlySet<string> SupportedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    { ".pdf", ".doc", ".docx", ".xlsx", ".xlsm", ".pptx", ".txt", ".md", ".csv", ".log", ".json", ".xml", ".ini", ".yaml", ".yml" };
+    {
+        ".pdf", ".doc", ".docx", ".xlsx", ".xlsm", ".xls", ".xlsb", ".pptx",
+        ".odt", ".ods", ".odp", ".eml", ".zip",
+        ".txt", ".md", ".csv", ".log", ".json", ".xml", ".ini", ".yaml", ".yml"
+    };
+
+    public static readonly IReadOnlySet<string> OcrImageExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"
+    };
+
+    public static bool IsSupportedForContentSearch(string extension)
+    {
+        if (string.IsNullOrWhiteSpace(extension)) return false;
+        return SupportedExtensions.Contains(extension) ||
+               (EnableOcrExtraction && OcrImageExtensions.Contains(extension));
+    }
 
     public static DocumentContent Extract(string path, CancellationToken token = default, bool includeCoordinates = false)
     {
@@ -22,41 +53,15 @@ public static class DocumentTextExtractor
         token.ThrowIfCancellationRequested();
         string ext = info.Extension.ToLowerInvariant();
         var content = new DocumentContent { ExtractorVersion = Version };
+
         if (ext == ".pdf")
         {
-            using var doc = PdfDocument.Open(path);
-            foreach (var page in doc.GetPages())
-            {
-                token.ThrowIfCancellationRequested();
-                var section = new DocumentSection { Location = $"PDF Hal. {page.Number}", PageNumber = page.Number,
-                    Text = ContentOrderTextExtractor.GetText(page) };
-                if (includeCoordinates)
-                {
-                    int cursor = 0;
-                    foreach (var letter in page.Letters)
-                    {
-                        if (string.IsNullOrWhiteSpace(letter.Value)) continue;
-                        int at = -1;
-                        foreach (char ch in letter.Value)
-                        {
-                            if (char.IsWhiteSpace(ch)) continue;
-                            while (cursor < section.Text.Length && char.IsWhiteSpace(section.Text[cursor])) cursor++;
-                            if (cursor >= section.Text.Length || section.Text[cursor] != ch)
-                                throw new InvalidDataException($"Pemetaan glyph gagal pada halaman {page.Number}.");
-                            if (at < 0) at = cursor;
-                            cursor++;
-                        }
-                        if (at < 0) continue;
-                        var box = letter.GlyphRectangle;
-                        section.Glyphs.Add(new DocumentGlyph { Start = at, Length = cursor - at,
-                            X = box.BottomLeft.X, Y = box.BottomLeft.Y, Width = box.Width, Height = box.Height });
-                    }
-                }
-                content.Sections.Add(section);
-            }
+            ExtractPdf(path, content, token, includeCoordinates);
         }
         else if (ext == ".doc")
+        {
             Add(content, "Word", QuickFind.ApplicationCore.LegacyWordDocExtractor.ExtractText(path, int.MaxValue) ?? "");
+        }
         else if (ext is ".docx" or ".xlsx" or ".xlsm" or ".pptx")
         {
             using var zip = ZipFile.OpenRead(path);
@@ -64,10 +69,397 @@ public static class DocumentTextExtractor
             else if (ext == ".pptx") ExtractPresentation(zip, content, token);
             else ExtractWorkbook(zip, content, token);
         }
-        else if (SupportedExtensions.Contains(ext)) Add(content, "Teks", File.ReadAllText(path));
-        else throw new NotSupportedException($"Ekstraksi isi {ext} belum didukung.");
+        else if (ext is ".xls" or ".xlsb")
+        {
+            ExtractLegacyOrBinaryExcel(path, content, token);
+        }
+        else if (ext is ".odt" or ".ods" or ".odp")
+        {
+            using var zip = ZipFile.OpenRead(path);
+            ExtractOpenDocument(zip, ext, content, token);
+        }
+        else if (ext == ".eml")
+        {
+            ExtractEmail(path, content, token);
+        }
+        else if (ext == ".zip")
+        {
+            ExtractZipArchive(path, content, token);
+        }
+        else if (EnableOcrExtraction && OcrImageExtensions.Contains(ext))
+        {
+            string? ocrText = OptionalImageOcrExtractor?.Invoke(path, token);
+            Add(content, "OCR Gambar", ocrText ?? string.Empty);
+        }
+        else if (SupportedExtensions.Contains(ext))
+        {
+            Add(content, "Teks", File.ReadAllText(path));
+        }
+        else
+        {
+            throw new NotSupportedException($"Ekstraksi isi {ext} belum didukung.");
+        }
+
         token.ThrowIfCancellationRequested();
         return content;
+    }
+
+    private static void ExtractPdf(string path, DocumentContent content, CancellationToken token, bool includeCoordinates)
+    {
+        using var doc = PdfDocument.Open(path);
+        foreach (var page in doc.GetPages())
+        {
+            token.ThrowIfCancellationRequested();
+            string text = ContentOrderTextExtractor.GetText(page);
+            bool usedOcr = false;
+            if (string.IsNullOrWhiteSpace(text) && EnableOcrExtraction && OptionalPdfPageOcrExtractor != null)
+            {
+                string? ocr = OptionalPdfPageOcrExtractor.Invoke(path, page.Number, token);
+                if (!string.IsNullOrWhiteSpace(ocr))
+                {
+                    text = ocr;
+                    usedOcr = true;
+                }
+            }
+
+            var section = new DocumentSection
+            {
+                Location = usedOcr ? $"PDF Hal. {page.Number} (OCR)" : $"PDF Hal. {page.Number}",
+                PageNumber = page.Number,
+                Text = text
+            };
+            if (includeCoordinates && !usedOcr)
+            {
+                int cursor = 0;
+                foreach (var letter in page.Letters)
+                {
+                    if (string.IsNullOrWhiteSpace(letter.Value)) continue;
+                    int at = -1;
+                    foreach (char ch in letter.Value)
+                    {
+                        if (char.IsWhiteSpace(ch)) continue;
+                        while (cursor < section.Text.Length && char.IsWhiteSpace(section.Text[cursor])) cursor++;
+                        if (cursor >= section.Text.Length || section.Text[cursor] != ch)
+                            throw new InvalidDataException($"Pemetaan glyph gagal pada halaman {page.Number}.");
+                        if (at < 0) at = cursor;
+                        cursor++;
+                    }
+                    if (at < 0) continue;
+                    var box = letter.GlyphRectangle;
+                    section.Glyphs.Add(new DocumentGlyph
+                    {
+                        Start = at, Length = cursor - at,
+                        X = box.BottomLeft.X, Y = box.BottomLeft.Y, Width = box.Width, Height = box.Height
+                    });
+                }
+            }
+            content.Sections.Add(section);
+        }
+    }
+
+    private static void ExtractLegacyOrBinaryExcel(string path, DocumentContent content, CancellationToken token)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = ExcelReaderFactory.CreateReader(stream);
+        do
+        {
+            token.ThrowIfCancellationRequested();
+            string sheetName = string.IsNullOrWhiteSpace(reader.Name) ? "Sheet" : reader.Name;
+            int rowIdx = 0;
+            while (reader.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                rowIdx++;
+                var rowValues = new List<string>();
+                for (int col = 0; col < reader.FieldCount; col++)
+                {
+                    object? val = reader.GetValue(col);
+                    string? str = val?.ToString();
+                    if (!string.IsNullOrWhiteSpace(str))
+                        rowValues.Add(str);
+                }
+                if (rowValues.Count > 0)
+                {
+                    Add(content, $"Sheet {sheetName} Baris {rowIdx}", string.Join("\t", rowValues));
+                }
+            }
+        } while (reader.NextResult());
+    }
+
+    private static void ExtractOpenDocument(ZipArchive zip, string ext, DocumentContent content, CancellationToken token)
+    {
+        var xml = Read(zip, "content.xml") ?? throw new InvalidDataException("OpenDocument content.xml tidak ditemukan.");
+        XNamespace textNs = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+        XNamespace tableNs = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+        XNamespace drawNs = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+
+        if (ext == ".ods")
+        {
+            foreach (var table in xml.Descendants(tableNs + "table"))
+            {
+                token.ThrowIfCancellationRequested();
+                string sheetName = (string?)table.Attribute(tableNs + "name") ?? "Sheet";
+                int rowNum = 0;
+                foreach (var row in table.Elements(tableNs + "table-row"))
+                {
+                    token.ThrowIfCancellationRequested();
+                    rowNum++;
+                    var cells = row.Elements(tableNs + "table-cell")
+                        .Select(c => string.Join(" ", c.Descendants(textNs + "p").Select(p => p.Value)).Trim())
+                        .Where(s => s.Length > 0)
+                        .ToList();
+                    if (cells.Count > 0)
+                        Add(content, $"Sheet {sheetName} Baris {rowNum}", string.Join("\t", cells));
+                }
+            }
+            return;
+        }
+
+        if (ext == ".odp")
+        {
+            int slideNum = 0;
+            foreach (var page in xml.Descendants(drawNs + "page"))
+            {
+                token.ThrowIfCancellationRequested();
+                slideNum++;
+                var lines = page.Descendants().Where(n => n.Name == textNs + "p" || n.Name == textNs + "h")
+                    .Select(n => n.Value.Trim())
+                    .Where(s => s.Length > 0);
+                Add(content, $"Slide {slideNum}", string.Join(Environment.NewLine, lines));
+            }
+            return;
+        }
+
+        // .odt
+        int para = 0;
+        foreach (var node in xml.Descendants().Where(n => n.Name == textNs + "p" || n.Name == textNs + "h"))
+        {
+            token.ThrowIfCancellationRequested();
+            string text = node.Value;
+            if (!string.IsNullOrWhiteSpace(text))
+                Add(content, $"ODT ¶{++para}", text);
+        }
+    }
+
+    private static void ExtractEmail(string path, DocumentContent content, CancellationToken token)
+    {
+        string raw = File.ReadAllText(path);
+        token.ThrowIfCancellationRequested();
+        var (headers, body) = SplitEmailHeadersAndBody(raw);
+
+        var headerLines = new List<string>();
+        foreach (string key in new[] { "Subject", "From", "To", "Cc", "Date" })
+        {
+            if (headers.TryGetValue(key, out string? val) && !string.IsNullOrWhiteSpace(val))
+                headerLines.Add($"{key}: {DecodeMimeHeader(val)}");
+        }
+        if (headerLines.Count > 0)
+            Add(content, "Email Header", string.Join(Environment.NewLine, headerLines));
+
+        string decodedBody = ExtractEmailBodyText(headers, body);
+        if (!string.IsNullOrWhiteSpace(decodedBody))
+            Add(content, "Email Isi", decodedBody);
+    }
+
+    private static (Dictionary<string, string> Headers, string Body) SplitEmailHeadersAndBody(string raw)
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        int sep = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        int sepLen = 4;
+        if (sep < 0)
+        {
+            sep = raw.IndexOf("\n\n", StringComparison.Ordinal);
+            sepLen = 2;
+        }
+
+        string headerBlock = sep >= 0 ? raw[..sep] : raw;
+        string body = sep >= 0 ? raw[(sep + sepLen)..] : string.Empty;
+
+        string? lastKey = null;
+        foreach (string line in headerBlock.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
+        {
+            if ((line.StartsWith(' ') || line.StartsWith('\t')) && lastKey != null)
+            {
+                headers[lastKey] = headers[lastKey] + " " + line.Trim();
+                continue;
+            }
+            int colon = line.IndexOf(':');
+            if (colon > 0)
+            {
+                string key = line[..colon].Trim();
+                string value = line[(colon + 1)..].Trim();
+                headers[key] = value;
+                lastKey = key;
+            }
+        }
+        return (headers, body);
+    }
+
+    private static string ExtractEmailBodyText(Dictionary<string, string> headers, string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return string.Empty;
+
+        string contentType = headers.TryGetValue("Content-Type", out var ct) ? ct : string.Empty;
+        string encoding = headers.TryGetValue("Content-Transfer-Encoding", out var cte) ? cte : string.Empty;
+
+        var boundaryMatch = Regex.Match(contentType, @"boundary\s*=\s*""?([^"";\s]+)""?", RegexOptions.IgnoreCase);
+        if (boundaryMatch.Success)
+        {
+            string boundary = "--" + boundaryMatch.Groups[1].Value;
+            var parts = body.Split(new[] { boundary }, StringSplitOptions.RemoveEmptyEntries);
+            var sb = new StringBuilder();
+            string? htmlFallback = null;
+
+            foreach (string part in parts)
+            {
+                if (part.StartsWith("--", StringComparison.Ordinal)) continue;
+                var (partHeaders, partBody) = SplitEmailHeadersAndBody(part.TrimStart('\r', '\n'));
+                string partCt = partHeaders.TryGetValue("Content-Type", out var pct) ? pct : string.Empty;
+                string partEnc = partHeaders.TryGetValue("Content-Transfer-Encoding", out var pce) ? pce : string.Empty;
+
+                if (partCt.Contains("multipart/", StringComparison.OrdinalIgnoreCase))
+                {
+                    string nested = ExtractEmailBodyText(partHeaders, partBody);
+                    if (!string.IsNullOrWhiteSpace(nested)) sb.AppendLine(nested);
+                }
+                else if (partCt.Contains("text/plain", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(partCt))
+                {
+                    string text = DecodeEmailTransfer(partBody, partEnc);
+                    if (!string.IsNullOrWhiteSpace(text)) sb.AppendLine(text);
+                }
+                else if (partCt.Contains("text/html", StringComparison.OrdinalIgnoreCase) && htmlFallback == null)
+                {
+                    htmlFallback = StripHtml(DecodeEmailTransfer(partBody, partEnc));
+                }
+            }
+            if (sb.Length > 0) return sb.ToString().Trim();
+            return htmlFallback ?? string.Empty;
+        }
+
+        string decoded = DecodeEmailTransfer(body, encoding);
+        return contentType.Contains("text/html", StringComparison.OrdinalIgnoreCase)
+            ? StripHtml(decoded)
+            : decoded.Trim();
+    }
+
+    private static string DecodeEmailTransfer(string text, string transferEncoding)
+    {
+        if (transferEncoding.Contains("base64", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                string clean = Regex.Replace(text, @"\s+", "");
+                return Encoding.UTF8.GetString(Convert.FromBase64String(clean));
+            }
+            catch { return text; }
+        }
+        if (transferEncoding.Contains("quoted-printable", StringComparison.OrdinalIgnoreCase))
+        {
+            return DecodeQuotedPrintable(text);
+        }
+        return text;
+    }
+
+    private static string DecodeQuotedPrintable(string input)
+    {
+        string unwrapped = input.Replace("=\r\n", string.Empty).Replace("=\n", string.Empty);
+        var bytes = new List<byte>(unwrapped.Length);
+        for (int i = 0; i < unwrapped.Length; i++)
+        {
+            if (unwrapped[i] == '=' && i + 2 < unwrapped.Length &&
+                int.TryParse(unwrapped.AsSpan(i + 1, 2), System.Globalization.NumberStyles.HexNumber, null, out int b))
+            {
+                bytes.Add((byte)b);
+                i += 2;
+            }
+            else
+            {
+                bytes.Add((byte)unwrapped[i]);
+            }
+        }
+        return Encoding.UTF8.GetString(bytes.ToArray());
+    }
+
+    private static string DecodeMimeHeader(string value)
+    {
+        return Regex.Replace(value, @"=\?([^?]+)\?([BQ])\?([^?]+)\?=", m =>
+        {
+            try
+            {
+                var enc = Encoding.GetEncoding(m.Groups[1].Value);
+                string kind = m.Groups[2].Value.ToUpperInvariant();
+                string payload = m.Groups[3].Value;
+                byte[] raw = kind == "B"
+                    ? Convert.FromBase64String(payload)
+                    : Encoding.ASCII.GetBytes(DecodeQuotedPrintable(payload.Replace('_', ' ')));
+                return enc.GetString(raw);
+            }
+            catch { return m.Value; }
+        }, RegexOptions.IgnoreCase);
+    }
+
+    private static string StripHtml(string html)
+    {
+        string noScripts = Regex.Replace(html, @"<(script|style)[^>]*>[\s\S]*?</\1>", " ", RegexOptions.IgnoreCase);
+        string noTags = Regex.Replace(noScripts, @"<[^>]+>", " ");
+        return Regex.Replace(WebUtility.HtmlDecode(noTags), @"\s+", " ").Trim();
+    }
+
+    private static void ExtractZipArchive(string path, DocumentContent content, CancellationToken token)
+    {
+        using var zip = ZipFile.OpenRead(path);
+        int inspected = 0;
+        foreach (var entry in zip.Entries)
+        {
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrEmpty(entry.Name) || entry.Length <= 0 || entry.Length > MaxZipEntryUncompressedBytes)
+                continue;
+
+            string innerExt = Path.GetExtension(entry.Name).ToLowerInvariant();
+            if (!SupportedExtensions.Contains(innerExt) || innerExt == ".zip")
+                continue;
+
+            if (++inspected > MaxZipEntriesToInspect) break;
+
+            try
+            {
+                if (innerExt is ".txt" or ".md" or ".csv" or ".log" or ".json" or ".xml" or ".ini" or ".yaml" or ".yml")
+                {
+                    using var stream = entry.Open();
+                    using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                    Add(content, $"ZIP: {entry.FullName}", reader.ReadToEnd());
+                }
+                else
+                {
+                    using var mem = new MemoryStream();
+                    using (var stream = entry.Open()) stream.CopyTo(mem);
+                    mem.Position = 0;
+                    if (innerExt is ".docx" or ".xlsx" or ".xlsm" or ".pptx" or ".odt" or ".ods" or ".odp")
+                    {
+                        using var innerZip = new ZipArchive(mem, ZipArchiveMode.Read);
+                        var innerDoc = new DocumentContent();
+                        if (innerExt == ".docx") ExtractWord(innerZip, innerDoc, token);
+                        else if (innerExt == ".pptx") ExtractPresentation(innerZip, innerDoc, token);
+                        else if (innerExt is ".xlsx" or ".xlsm") ExtractWorkbook(innerZip, innerDoc, token);
+                        else ExtractOpenDocument(innerZip, innerExt, innerDoc, token);
+
+                        foreach (var sec in innerDoc.Sections)
+                            Add(content, $"ZIP: {entry.FullName} ({sec.Location})", sec.Text);
+                    }
+                    else if (innerExt == ".pdf")
+                    {
+                        using var doc = PdfDocument.Open(mem);
+                        foreach (var page in doc.GetPages())
+                        {
+                            token.ThrowIfCancellationRequested();
+                            Add(content, $"ZIP: {entry.FullName} (Hal. {page.Number})", ContentOrderTextExtractor.GetText(page));
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { /* Skip corrupt/encrypted single archive entry */ }
+        }
     }
 
     private static void Add(DocumentContent content, string location, string text) =>
@@ -78,8 +470,11 @@ public static class DocumentTextExtractor
         var entry = zip.GetEntry(path);
         if (entry == null) return null;
         using var stream = entry.Open();
-        using var reader = System.Xml.XmlReader.Create(stream, new System.Xml.XmlReaderSettings {
-            DtdProcessing = System.Xml.DtdProcessing.Prohibit, MaxCharactersInDocument = 64L * 1024 * 1024 });
+        using var reader = System.Xml.XmlReader.Create(stream, new System.Xml.XmlReaderSettings
+        {
+            DtdProcessing = System.Xml.DtdProcessing.Prohibit,
+            MaxCharactersInDocument = 64L * 1024 * 1024
+        });
         return XDocument.Load(reader);
     }
 

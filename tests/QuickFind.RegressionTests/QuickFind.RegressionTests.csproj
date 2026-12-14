@@ -11,6 +11,7 @@
     <ProjectReference Include="..\..\src\QuickFind.LocalData\QuickFind.LocalData.csproj" />
     <ProjectReference Include="..\..\src\QuickFind.Presentation\QuickFind.Presentation.csproj" />
     <ProjectReference Include="..\..\src\QuickFind.SearchProviders\QuickFind.SearchProviders.csproj" />
+    <ProjectReference Include="..\..\src\QuickFind.WindowsIntegration\QuickFind.WindowsIntegration.csproj" />
   </ItemGroup>
 
   <ItemGroup>

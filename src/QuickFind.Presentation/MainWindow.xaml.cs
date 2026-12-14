@@ -55,6 +55,15 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    private const uint GA_ROOT = 2;
+    private const uint GW_OWNER = 4;
+
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
@@ -87,6 +96,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<int, System.Windows.Documents.Run> _finderMatches = new();
     private int _finderCurrentIndex = -1;
     private bool _pdfTextFinderMode = true;
+    private bool _explicitOfficeFinder = false;
+    private string? _lastSelectedPreviewPath;
     private LowLevelKeyboardHook? _keyboardHook;
 
     public void SetKeyboardHook(LowLevelKeyboardHook hook)
@@ -132,18 +143,45 @@ public partial class MainWindow : Window
         _indexUiTimer.Tick += (_, _) => { ViewModel?.RefreshIndexPresentation(); UpdateEmptyState(); };
         SourceInitialized += (s, e) => EnableAcrylicBlur();
         var s = Services.SettingsService.Current;
-        if (s.WindowWidth >= MinWidth) Width = s.WindowWidth;
-        if (s.WindowHeight >= MinHeight) Height = s.WindowHeight;
+        if (s.IsPreviewVisible)
+        {
+            if (s.WindowWidth >= MinWidth) Width = s.WindowWidth;
+            if (s.WindowHeight >= MinHeight) Height = s.WindowHeight;
+        }
+        else
+        {
+            var workArea = SystemParameters.WorkArea;
+            Width = Math.Clamp(s.CompactWindowWidth, 460, Math.Max(480, workArea.Width - 48));
+            Height = Math.Clamp(s.CompactWindowHeight, 340, Math.Max(360, workArea.Height - 48));
+        }
         SizeChanged += (sender, args) =>
         {
             if (IsLoaded && IsVisible && args.NewSize.Width >= MinWidth && args.NewSize.Height >= MinHeight)
             {
-                Services.SettingsService.Current.WindowWidth = args.NewSize.Width;
-                Services.SettingsService.Current.WindowHeight = args.NewSize.Height;
+                if (ViewModel?.IsPreviewVisible == true)
+                {
+                    Services.SettingsService.Current.WindowWidth = args.NewSize.Width;
+                    Services.SettingsService.Current.WindowHeight = args.NewSize.Height;
+                }
+                else
+                {
+                    Services.SettingsService.Current.CompactWindowWidth = args.NewSize.Width;
+                    Services.SettingsService.Current.CompactWindowHeight = args.NewSize.Height;
+                }
                 Services.SettingsService.Save(Services.SettingsService.Current);
             }
         };
         System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage += OnThreadFilterMessage;
+        Activated += (s, e) =>
+        {
+            _activatedSinceShown = true;
+            // Give the activation a moment to settle before auto-hide is allowed again.
+            _suppressAutoHideUntilTicks = Environment.TickCount64 + 250;
+        };
+        IsVisibleChanged += (s, e) =>
+        {
+            if (!IsVisible) _activatedSinceShown = false;
+        };
         _previewControl = new PreviewHandlerControl();
         NativePreviewHost.Child = _previewControl;
 
@@ -188,7 +226,6 @@ public partial class MainWindow : Window
 
     private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainSearchViewModel.ResultSourceFilter)) UpdateSourceFilterVisuals();
         if (e.PropertyName == nameof(MainSearchViewModel.IsPreviewVisible))
         {
             UpdateWindowWidth(ViewModel?.IsPreviewVisible ?? false);
@@ -199,8 +236,8 @@ public partial class MainWindow : Window
             _previewDebounceCts = new System.Threading.CancellationTokenSource();
             var token = _previewDebounceCts.Token;
 
-            // Debounce 120ms saat navigasi cepat Up/Down agar tidak stutter
-            Task.Delay(120, token).ContinueWith(t =>
+            // Debounce 60ms saat navigasi cepat Up/Down agar tidak stutter
+            Task.Delay(60, token).ContinueWith(t =>
             {
                 if (t.IsCanceled || token.IsCancellationRequested) return;
                 Dispatcher.Invoke(() =>
@@ -212,15 +249,22 @@ public partial class MainWindow : Window
     }
 
     private bool _auxiliaryDialogOpen;
+    private bool _activatedSinceShown;
+    private long _suppressAutoHideUntilTicks;
     private readonly DispatcherTimer _indexUiTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
     private void UpdateWindowWidth(bool isPreviewVisible)
     {
         var area = SystemParameters.WorkArea;
+        var saved = Services.SettingsService.Current;
+        // Baris pencarian dibuat lebar & lapang di mode ringkas; ukuran yang pernah
+        // diatur pengguna dipakai lagi selama masih masuk layar.
+        double compactWidth = Math.Clamp(saved.CompactWindowWidth, 460, Math.Max(480, area.Width - 48));
+        double compactHeight = Math.Clamp(saved.CompactWindowHeight, 340, Math.Max(360, area.Height - 48));
         MinWidth = isPreviewVisible ? Math.Min(900, area.Width - 32) : 460;
         MinHeight = isPreviewVisible ? 480 : 320;
-        Width = isPreviewVisible ? Math.Min(1280, area.Width - 48) : 520;
-        Height = isPreviewVisible ? Math.Min(760, area.Height - 48) : 420;
+        Width = isPreviewVisible ? Math.Min(1280, area.Width - 48) : compactWidth;
+        Height = isPreviewVisible ? Math.Min(760, area.Height - 48) : compactHeight;
         // Keep one discoverable HWND across modes; toggling this property recreates it
         // and can turn a compact-mode transition into an unintended deactivation/hide.
         ShowInTaskbar = true;
@@ -229,13 +273,16 @@ public partial class MainWindow : Window
         ResultsColumn.MinWidth = isPreviewVisible ? 220 : 0;
         PreviewColumn.Width = isPreviewVisible ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         PaneSplitter.Visibility = isPreviewVisible ? Visibility.Visible : Visibility.Collapsed;
-        ExpandedSidebar.Visibility = isPreviewVisible ? Visibility.Visible : Visibility.Collapsed;
         PreviewPane.Visibility = isPreviewVisible ? Visibility.Visible : Visibility.Collapsed;
         MaximizeButton.Visibility = isPreviewVisible ? Visibility.Visible : Visibility.Collapsed;
-        ModeLabel.Text = isPreviewVisible ? " / Pencarian" : "";
-        KeyboardHints.Text = isPreviewVisible
-            ? "↑ ↓  Navigasi     Enter  Buka     Ctrl+Enter  Lokasi     Esc  Tutup"
-            : "↑ ↓  Navigasi     Enter  Buka     Ctrl+P  Lengkap";
+        ExportResultsButton.Visibility = isPreviewVisible ? Visibility.Visible : Visibility.Collapsed;
+        bool inDuplicates = DuplicatesWorkspace.Visibility == Visibility.Visible;
+        ModeLabel.Text = inDuplicates ? " / Duplikat" : (isPreviewVisible ? " / Pencarian" : "");
+        KeyboardHints.Text = inDuplicates
+            ? "Esc  Kembali ke Pencarian"
+            : isPreviewVisible
+                ? "↑ ↓  Navigasi     Enter  Buka     Ctrl+Enter  Lokasi     Esc  Tutup"
+                : "↑ ↓  Navigasi     Enter  Buka     Ctrl+P  Lengkap";
         Left = area.Left + (area.Width - Width) / 2;
         Top = area.Top + (area.Height - Height) / 2;
         if (!isPreviewVisible) ShowSearchWorkspace();
@@ -244,62 +291,184 @@ public partial class MainWindow : Window
     private void ShowSearchWorkspace()
     {
         SearchWorkspace.Visibility = Visibility.Visible;
-        IndexWorkspace.Visibility = Visibility.Collapsed;
-        NavSearch.SetResourceReference(BackgroundProperty, "ItemSelectedBackground");
-        NavIndex.Background = System.Windows.Media.Brushes.Transparent;
+        DuplicatesWorkspace.Visibility = Visibility.Collapsed;
+        DuplicateToggleButton.Background = System.Windows.Media.Brushes.Transparent;
+        bool isExpanded = ViewModel?.IsPreviewVisible == true;
+        ModeLabel.Text = isExpanded ? " / Pencarian" : "";
+        KeyboardHints.Text = isExpanded
+            ? "↑ ↓  Navigasi     Enter  Buka     Ctrl+Enter  Lokasi     Esc  Tutup"
+            : "↑ ↓  Navigasi     Enter  Buka     Ctrl+P  Lengkap";
     }
 
-    private void NavSearch_Click(object sender, RoutedEventArgs e) { ShowSearchWorkspace(); FocusSearchBar(); }
-    private void NavIndex_Click(object sender, RoutedEventArgs e)
+    private void ShowDuplicatesWorkspace()
     {
         if (ViewModel == null) return;
-        ViewModel.IsPreviewVisible = true;
         SearchWorkspace.Visibility = Visibility.Collapsed;
-        IndexWorkspace.Visibility = Visibility.Visible;
-        NavSearch.Background = System.Windows.Media.Brushes.Transparent;
-        NavIndex.SetResourceReference(BackgroundProperty, "ItemSelectedBackground");
-        ModeLabel.Text = " / Indeks";
-        ViewModel.RefreshIndexPresentation();
+        DuplicatesWorkspace.Visibility = Visibility.Visible;
+        ViewModel.IsPreviewVisible = true;
+        DuplicateToggleButton.SetResourceReference(BackgroundProperty, "ItemSelectedBackground");
+        ModeLabel.Text = " / Duplikat";
+        KeyboardHints.Text = "Esc  Kembali ke Pencarian";
     }
 
-    private void OpenSettings_Click(object sender, RoutedEventArgs e)
+    private void ToggleDuplicates_Click(object sender, RoutedEventArgs e)
     {
-        _auxiliaryDialogOpen = true;
-        try { new SettingsWindow { Owner = this }.ShowDialog(); }
-        finally { _auxiliaryDialogOpen = false; ApplyCurrentTheme(); }
+        if (DuplicatesWorkspace.Visibility == Visibility.Visible)
+        {
+            ShowSearchWorkspace();
+            FocusSearchBar();
+        }
+        else
+        {
+            ShowDuplicatesWorkspace();
+        }
     }
-    private void PreviewOpen_Click(object sender, RoutedEventArgs e) => OpenSelectedItem();
-    private void PreviewFolder_Click(object sender, RoutedEventArgs e) => ShellLauncher.OpenParentFolder(ViewModel?.SelectedResult?.FullPath ?? "");
-    private void StartIndex_Click(object sender, RoutedEventArgs e) => ViewModel?.StartContentIndex();
-    private void StopIndex_Click(object sender, RoutedEventArgs e) => ViewModel?.PauseContentIndex();
-    private void AddIndexFolder_Click(object sender, RoutedEventArgs e)
+
+    private void BackToSearch_Click(object sender, RoutedEventArgs e)
+    {
+        ShowSearchWorkspace();
+        FocusSearchBar();
+    }
+
+    private void ClearScope_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel != null) ViewModel.ActiveScopeFolder = null;
+        FocusSearchBar();
+    }
+
+    private void JumpToDialog_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel == null || ViewModel.SelectedResult == null || ViewModel.TargetFileDialogHandle == IntPtr.Zero) return;
+        bool folderOnly = ViewModel.SelectedResult.Type != QuickFind.ApplicationCore.Models.SearchResultType.Folder &&
+                          (Keyboard.Modifiers & ModifierKeys.Shift) == 0;
+        if (FileDialogIntegrator.TryNavigateOrSelect(ViewModel.TargetFileDialogHandle, ViewModel.SelectedResult.FullPath, folderOnly))
+        {
+            ViewModel.TargetFileDialogHandle = IntPtr.Zero;
+            _keyboardHook?.MarkWindowHidden();
+            _previewControl?.UnloadPreview();
+            Hide();
+        }
+        else
+        {
+            ViewModel.StatusText = "Dialog File Windows tidak lagi aktif atau tidak mendukung lompat langsung.";
+            ViewModel.TargetFileDialogHandle = IntPtr.Zero;
+        }
+    }
+
+    private void ExportResults_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel == null || ViewModel.Results.Count == 0)
+        {
+            if (ViewModel != null) ViewModel.StatusText = "Tidak ada hasil pencarian untuk diekspor.";
+            return;
+        }
+
+        _auxiliaryDialogOpen = true;
+        try
+        {
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Ekspor Hasil Pencarian CariCepat",
+                FileName = $"CariCepat_{DateTime.Now:yyyyMMdd_HHmmss}.csv",
+                Filter = "CSV (Excel)|*.csv|Teks Biasa|*.txt|Laporan HTML|*.html"
+            };
+            if (dlg.ShowDialog(this) == true)
+            {
+                ViewModel.ExportCurrentResults(dlg.FileName);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (ViewModel != null) ViewModel.StatusText = $"Gagal mengekspor: {ex.Message}";
+        }
+        finally
+        {
+            _auxiliaryDialogOpen = false;
+        }
+    }
+
+    private void BrowseDuplicateFolder_Click(object sender, RoutedEventArgs e)
     {
         _auxiliaryDialogOpen = true;
         try
         {
-            using var picker = new System.Windows.Forms.FolderBrowserDialog { Description = "Pilih folder untuk pencarian dan indeks dokumen", UseDescriptionForTitle = true };
-            if (picker.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-                ViewModel?.AddContentFolder(picker.SelectedPath);
+            using var picker = new System.Windows.Forms.FolderBrowserDialog
+            {
+                Description = "Pilih folder untuk memindai file duplikat",
+                UseDescriptionForTitle = true,
+                SelectedPath = ViewModel?.DuplicateScanFolder ?? string.Empty
+            };
+            if (picker.ShowDialog() == System.Windows.Forms.DialogResult.OK && ViewModel != null)
+            {
+                ViewModel.DuplicateScanFolder = picker.SelectedPath;
+            }
         }
-        finally { _auxiliaryDialogOpen = false; }
+        finally
+        {
+            _auxiliaryDialogOpen = false;
+        }
     }
-    private void RemoveIndexFolder_Click(object sender, RoutedEventArgs e)
+
+    private async void ScanDuplicates_Click(object sender, RoutedEventArgs e)
     {
-        if (IndexFolderList.SelectedItem is string path) ViewModel?.RemoveContentFolder(path);
+        if (ViewModel != null) await ViewModel.ScanDuplicatesAsync();
     }
-    private void SourceFilter_Click(object sender, RoutedEventArgs e)
+
+    private void CancelDuplicates_Click(object sender, RoutedEventArgs e) => ViewModel?.CancelDuplicateScan();
+
+    private void DuplicateReveal_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel == null || sender is not System.Windows.Controls.Button button) return;
-        ViewModel.ResultSourceFilter = button.Tag?.ToString() ?? "Semua";
-        if (ViewModel.ResultSourceFilter == "Isi") ViewModel.IsContentIndexingEnabled = true;
-        UpdateSourceFilterVisuals();
+        if (sender is System.Windows.Controls.Button btn && btn.Tag is string path)
+            ShellLauncher.OpenParentFolder(path);
     }
-    private void UpdateSourceFilterVisuals()
+
+    private async void DuplicateDelete_Click(object sender, RoutedEventArgs e)
     {
-        foreach (var chip in new[] { SourceAllButton, SourceNameButton, SourceContentButton })
-            if (chip.Tag?.ToString() == ViewModel?.ResultSourceFilter) chip.SetResourceReference(BackgroundProperty, "ItemSelectedBackground");
-            else chip.Background = System.Windows.Media.Brushes.Transparent;
+        if (sender is not System.Windows.Controls.Button btn || btn.Tag is not string path || !File.Exists(path)) return;
+        _auxiliaryDialogOpen = true;
+        try
+        {
+            var confirm = System.Windows.MessageBox.Show(
+                this,
+                $"Pindahkan file ini ke Recycle Bin?\n\n{path}",
+                "Konfirmasi Hapus Duplikat",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
+                path,
+                Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+
+            if (ViewModel != null) await ViewModel.ScanDuplicatesAsync();
+        }
+        catch (Exception ex)
+        {
+            if (ViewModel != null) ViewModel.DuplicateStatusText = $"Gagal menghapus: {ex.Message}";
+        }
+        finally
+        {
+            _auxiliaryDialogOpen = false;
+        }
     }
+
+    private void OpenSettings(string initialTab = "Umum")
+    {
+        _auxiliaryDialogOpen = true;
+        try { new SettingsWindow(ViewModel, initialTab) { Owner = this }.ShowDialog(); }
+        finally { _auxiliaryDialogOpen = false; ApplyCurrentTheme(); }
+    }
+
+    private void OpenSettings_Click(object sender, RoutedEventArgs e) => OpenSettings();
+    private void StatusIndex_Click(object sender, MouseButtonEventArgs e) => OpenSettings("Indeks");
+    private void ClearSearchFilter_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel?.ResetSearchFilters();
+        FocusSearchBar();
+    }
+    private void PreviewOpen_Click(object sender, RoutedEventArgs e) => OpenSelectedItem();
+    private void PreviewFolder_Click(object sender, RoutedEventArgs e) => ShellLauncher.OpenParentFolder(ViewModel?.SelectedResult?.FullPath ?? "");
     private void UpdateEmptyState()
     {
         if (ViewModel == null) return;
@@ -308,36 +477,43 @@ public partial class MainWindow : Window
         EmptyStateTitle.Text = emptyQuery ? "Temukan yang Anda butuhkan" : ViewModel.IsSearching ? "Mencari dokumen…" : "Tidak ada hasil";
         EmptyStateDescription.Text = emptyQuery ? "Ketik nama file, folder, atau isi dokumen."
             : ViewModel.IsSearching ? "Hasil nama file muncul lebih dahulu, disusul isi dokumen."
-            : "Coba kata lain atau periksa folder pencarian di menu Indeks.";
+            : "Coba kata lain atau periksa folder pencarian di Pengaturan → Indeks.";
     }
-    private void ThemeToggle_Click(object sender, RoutedEventArgs e)
-    {
-        bool dark = Services.SettingsService.Current.Theme == "Dark" ||
-            (Services.SettingsService.Current.Theme == "System" && ThemeManager.IsSystemInDarkMode());
-        Services.SettingsService.Current.Theme = dark ? "Light" : "Dark";
-        Services.SettingsService.Save(Services.SettingsService.Current);
-        ApplyCurrentTheme();
-    }
+
+    private CancellationTokenSource? _officePreviewCts;
 
     private void UpdateNativePreview()
     {
         var selected = ViewModel?.SelectedResult;
         _documentLoadCts?.Cancel();
+        _officePreviewCts?.Cancel();
+        _officePreviewCts?.Dispose();
+        _officePreviewCts = null;
+
         if (selected == null || string.IsNullOrWhiteSpace(selected.FullPath) || (!File.Exists(selected.FullPath) && !Directory.Exists(selected.FullPath)) || !(ViewModel?.IsPreviewVisible ?? false))
         {
             _previewControl?.UnloadPreview();
             NativePreviewHost.Visibility = Visibility.Collapsed;
             PdfWebView.Visibility = Visibility.Collapsed;
+            TextPreviewScrollViewer.Visibility = Visibility.Collapsed;
             FinderBar.Visibility = Visibility.Collapsed;
             TogglePdfModeButton.Visibility = Visibility.Collapsed;
             return;
         }
 
-        // Muat fallback preview data hanya untuk item yang sedang aktif dipilih
+        if (!string.Equals(_lastSelectedPreviewPath, selected.FullPath, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastSelectedPreviewPath = selected.FullPath;
+            _explicitOfficeFinder = false;
+        }
 
         string ext = Path.GetExtension(selected.FullPath).ToLowerInvariant();
         bool isDocumentWithFinder = QuickFind.SearchProviders.Documents.DocumentTextExtractor.SupportedExtensions.Contains(ext);
-        if (isDocumentWithFinder && (ViewModel?.IsContentIndexingEnabled ?? false) && _pdfTextFinderMode)
+        bool isOfficeDoc = OfficeHtmlPreviewRenderer.SupportsExtension(ext);
+        bool preferFinder = isDocumentWithFinder && (ViewModel?.IsContentIndexingEnabled ?? false) &&
+            (isOfficeDoc ? (_explicitOfficeFinder || (_pdfTextFinderMode && selected.Item.MatchCount > 0)) : _pdfTextFinderMode);
+
+        if (preferFinder)
         {
             _previewControl?.UnloadPreview();
             NativePreviewHost.Visibility = Visibility.Collapsed;
@@ -365,21 +541,97 @@ public partial class MainWindow : Window
         TogglePdfModeButton.Visibility = (isDocumentWithFinder && (ViewModel?.IsContentIndexingEnabled ?? false)) ? Visibility.Visible : Visibility.Collapsed;
         TogglePdfModeButton.Content = "Mode Finder";
 
-        if (ext is ".pptx" or ".ppt" or ".docx" or ".doc" or ".xlsx" or ".xlsm")
+        if (isOfficeDoc)
         {
-            PdfWebView.Visibility = Visibility.Collapsed;
-            if (_previewControl != null && _previewControl.LoadFile(selected.FullPath))
-            {
-                NativePreviewHost.Visibility = Visibility.Visible;
-                return;
-            }
+            _previewControl?.UnloadPreview();
+            NativePreviewHost.Visibility = Visibility.Collapsed;
+            TextPreviewScrollViewer.Visibility = Visibility.Collapsed;
+            FinderBar.Visibility = (ViewModel?.IsContentIndexingEnabled ?? false) ? Visibility.Visible : Visibility.Collapsed;
+            _officePreviewCts = new CancellationTokenSource();
+            _ = LoadOfficeTwoStagePreviewAsync(selected, _officePreviewCts.Token);
+            return;
         }
 
-        // Fallback jika bukan PDF / Presentation
+        // Fallback jika bukan PDF / Office
         _previewControl?.UnloadPreview();
         NativePreviewHost.Visibility = Visibility.Collapsed;
         PdfWebView.Visibility = Visibility.Collapsed;
         _ = UpdatePreviewContentAsync(selected);
+    }
+
+    private async Task LoadOfficeTwoStagePreviewAsync(
+        QuickFind.Presentation.ViewModels.ResultItemViewModel selected,
+        CancellationToken token)
+    {
+        string filePath = selected.FullPath;
+        bool isDark = Services.SettingsService.Current.Theme == "Dark" ||
+            (Services.SettingsService.Current.Theme != "Light" && ThemeManager.IsSystemInDarkMode());
+        string? highlight = ViewModel?.ContentKeyword;
+
+        try
+        {
+            // Stage 1: Instant (<40 ms) styled HTML preview in WebView2
+            string? html = await Task.Run(() => OfficeHtmlPreviewRenderer.RenderHtml(filePath, isDark, highlight), token);
+            if (token.IsCancellationRequested || ViewModel?.SelectedResult != selected) return;
+
+            if (!string.IsNullOrEmpty(html))
+            {
+                try
+                {
+                    await PdfWebView.EnsureCoreWebView2Async();
+                    if (token.IsCancellationRequested || ViewModel?.SelectedResult != selected) return;
+                    PdfWebView.DefaultBackgroundColor = isDark
+                        ? System.Drawing.Color.FromArgb(22, 25, 31)
+                        : System.Drawing.Color.FromArgb(243, 244, 246);
+                    PdfWebView.Visibility = Visibility.Visible;
+                    PdfWebView.ZoomFactor = _previewZoom;
+                    PdfWebView.NavigateToString(html);
+                }
+                catch
+                {
+                    PdfWebView.Visibility = Visibility.Collapsed;
+                    await UpdatePreviewContentAsync(selected);
+                }
+            }
+            else
+            {
+                await UpdatePreviewContentAsync(selected);
+            }
+
+            // Stage 2: Settle delay (~450 ms) before spawning out-of-process Office COM PreviewHandler
+            await Task.Delay(450, token);
+            if (token.IsCancellationRequested || ViewModel?.SelectedResult != selected || _previewControl == null) return;
+
+            int? initW = null, initH = null;
+            if (NativePreviewHost.Parent is FrameworkElement hostContainer && hostContainer.ActualWidth > 1 && hostContainer.ActualHeight > 1)
+            {
+                var source = PresentationSource.FromVisual(hostContainer);
+                double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+                double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+                initW = Math.Max(1, (int)Math.Round(hostContainer.ActualWidth * scaleX));
+                initH = Math.Max(1, (int)Math.Round(hostContainer.ActualHeight * scaleY));
+            }
+
+            bool comLoaded = await _previewControl.LoadFileAsync(filePath, token, timeoutMs: 9000, initialWidthPx: initW, initialHeightPx: initH);
+            if (comLoaded && !token.IsCancellationRequested && ViewModel?.SelectedResult == selected &&
+                !(isOfficeDocFinderActive()))
+            {
+                NativePreviewHost.Width = double.NaN;
+                NativePreviewHost.Height = double.NaN;
+                NativePreviewHost.Visibility = Visibility.Visible;
+                PdfWebView.Visibility = Visibility.Collapsed;
+                TextPreviewScrollViewer.Visibility = Visibility.Collapsed;
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => _previewControl?.SyncRect());
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch
+        {
+            // Keep Stage 1 HTML preview visible if Stage 2 fails
+        }
+
+        bool isOfficeDocFinderActive() =>
+            (ViewModel?.IsContentIndexingEnabled ?? false) && _pdfTextFinderMode && selected.Item.MatchCount > 0;
     }
 
     private async System.Threading.Tasks.Task UpdatePreviewContentAsync(QuickFind.Presentation.ViewModels.ResultItemViewModel selected)
@@ -410,7 +662,14 @@ public partial class MainWindow : Window
 
         if (ViewModel?.SelectedResult != selected ||
             (QuickFind.SearchProviders.Documents.DocumentTextExtractor.SupportedExtensions.Contains(ext) &&
-             (ViewModel?.IsContentIndexingEnabled ?? false) && _pdfTextFinderMode)) return;
+             (ViewModel?.IsContentIndexingEnabled ?? false) && _pdfTextFinderMode &&
+             (!OfficeHtmlPreviewRenderer.SupportsExtension(ext) || selected.Item.MatchCount > 0))) return;
+
+        if (selected.PreviewContentType is "Image" or "FolderList")
+        {
+            TextPreviewScrollViewer.Visibility = Visibility.Collapsed;
+            return;
+        }
         TextPreviewScrollViewer.Visibility = Visibility.Visible;
         RenderHighlightedPreview(textToRender, ViewModel?.ContentKeyword);
     }
@@ -448,7 +707,8 @@ public partial class MainWindow : Window
                 {
                     // Text Finder does not draw PDF glyph overlays. Retaining every glyph of every
                     // manual here wasted memory; exact source offsets/page references are sufficient.
-                    var document = cached ?? QuickFind.SearchProviders.Documents.DocumentTextExtractor.Extract(filePath, token);
+                    var document = cached ?? ViewModel?.TryLoadCachedDocument(filePath)
+                        ?? QuickFind.SearchProviders.Documents.DocumentTextExtractor.Extract(filePath, token);
                     var matches = new QuickFind.ApplicationCore.Services.DocumentMatchNavigator(document, keyword, token);
                     return (document, matches);
                 }
@@ -585,7 +845,17 @@ public partial class MainWindow : Window
 
     private void TogglePdfMode_Click(object sender, RoutedEventArgs e)
     {
-        _pdfTextFinderMode = !_pdfTextFinderMode;
+        var selected = ViewModel?.SelectedResult;
+        if (selected != null && OfficeHtmlPreviewRenderer.SupportsExtension(Path.GetExtension(selected.FullPath)))
+        {
+            bool currentlyInFinder = TogglePdfModeButton.Content?.ToString() == "Tampilan Asli";
+            _explicitOfficeFinder = !currentlyInFinder;
+            _pdfTextFinderMode = !currentlyInFinder;
+        }
+        else
+        {
+            _pdfTextFinderMode = !_pdfTextFinderMode;
+        }
         UpdateNativePreview();
     }
 
@@ -602,8 +872,8 @@ public partial class MainWindow : Window
                 : ViewModel?.SelectedResult?.Item.Matches.FirstOrDefault()?.PageNumber ?? 1;
             if (ViewModel?.SelectedResult?.FullPath != filePath ||
                 (_pdfTextFinderMode && (ViewModel?.IsContentIndexingEnabled ?? false))) return;
+            PdfWebView.ZoomFactor = Math.Abs(_previewZoom - 1.0) < 0.01 ? 1.0 : _previewZoom;
             PdfWebView.Source = new Uri(new Uri(filePath).AbsoluteUri + $"#page={page}&view=FitH");
-            PdfWebView.ZoomFactor = _previewZoom;
         }
         catch
         {
@@ -689,16 +959,29 @@ public partial class MainWindow : Window
         ForceForegroundAndFocus();
     }
 
+    private void CaptureTargetFileDialog()
+    {
+        if (ViewModel == null) return;
+        IntPtr fore = GetForegroundWindow();
+        var ownHwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (fore != IntPtr.Zero && fore != ownHwnd && FileDialogIntegrator.IsStandardFileDialog(fore))
+            ViewModel.TargetFileDialogHandle = fore;
+        else if (fore != ownHwnd)
+            ViewModel.TargetFileDialogHandle = IntPtr.Zero;
+    }
+
     public void ToggleVisibility()
     {
         if (Visibility == Visibility.Visible && IsActive)
         {
+            _officePreviewCts?.Cancel();
             _keyboardHook?.MarkWindowHidden();
             _previewControl?.UnloadPreview();
             Hide();
         }
         else
         {
+            CaptureTargetFileDialog();
             _indexUiTimer.Start();
             ApplyCurrentTheme();
             Topmost = false;
@@ -713,6 +996,7 @@ public partial class MainWindow : Window
 
     public void ShowAndFocus()
     {
+        CaptureTargetFileDialog();
         ApplyCurrentTheme();
         UpdateWindowWidth(ViewModel?.IsPreviewVisible ?? false);
         Topmost = false;
@@ -724,25 +1008,68 @@ public partial class MainWindow : Window
         UpdateNativePreview();
     }
 
-    private void TogglePreview_Click(object sender, RoutedEventArgs e)
+    private void SetLayoutMode(bool showPreview)
     {
-        ViewModel?.TogglePreview();
-        UpdateWindowWidth(ViewModel?.IsPreviewVisible ?? false);
+        if (ViewModel != null && ViewModel.IsPreviewVisible != showPreview)
+        {
+            ViewModel.IsPreviewVisible = showPreview;
+        }
+
+        UpdateWindowWidth(showPreview);
         UpdateNativePreview();
         FocusSearchBar();
     }
 
+    private bool IsForegroundOwnedByThisApp()
+    {
+        var foreground = GetForegroundWindow();
+        if (foreground == IntPtr.Zero) return true;
+
+        var own = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (own == IntPtr.Zero) return true;
+        if (foreground == own) return true;
+
+        // Child windows (WebView2, native preview handler, text boxes) belong to our tree.
+        if (GetAncestor(foreground, GA_ROOT) == own) return true;
+
+        // Menus, tooltips and other popups owned by this window.
+        var owner = GetWindow(foreground, GW_OWNER);
+        for (int depth = 0; owner != IntPtr.Zero && depth < 8; depth++)
+        {
+            if (owner == own) return true;
+            owner = GetWindow(owner, GW_OWNER);
+        }
+
+        // Dialogs of this process (settings, file pickers) must not hide the search window.
+        GetWindowThreadProcessId(foreground, out uint processId);
+        return processId == (uint)Environment.ProcessId;
+    }
+
     private void Window_Deactivated(object? sender, EventArgs e)
     {
-        if ((ViewModel?.IsPreviewVisible ?? ShowInTaskbar) || _auxiliaryDialogOpen) return;
-        // Changing ShowInTaskbar can recreate the HWND. Decide after the mode transition
-        // and focus restoration finish, rather than hiding during the transient activation loss.
+        if (!Services.SettingsService.Current.AutoHideOnDeactivate) return;
+        if (_auxiliaryDialogOpen || _isDragging) return;
+        // Never hide a window that never got focus (e.g. shown from the tray while
+        // another app keeps the foreground) — that would look like a flash-and-vanish.
+        if (!_activatedSinceShown) return;
+        if (Environment.TickCount64 < _suppressAutoHideUntilTicks) return;
+
+        // Focus can drop for a moment while a popup, the settings dialog or a mode
+        // transition settles. Re-check on the background queue and only hide when the
+        // foreground really belongs to another application.
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
-            if (IsActive || (ViewModel?.IsPreviewVisible ?? ShowInTaskbar) || _auxiliaryDialogOpen) return;
+            if (!Services.SettingsService.Current.AutoHideOnDeactivate) return;
+            if (_auxiliaryDialogOpen || _isDragging) return;
+            if (!_activatedSinceShown) return;
+            if (Environment.TickCount64 < _suppressAutoHideUntilTicks) return;
+            if (IsForegroundOwnedByThisApp()) return;
+
             Topmost = false;
+            _officePreviewCts?.Cancel();
             _keyboardHook?.MarkWindowHidden();
             _previewControl?.UnloadPreview();
+            AppLogger.Log("AutoHide: focus moved to another application, window hidden.");
             Hide();
         });
     }
@@ -792,6 +1119,14 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Escape)
         {
+            if (DuplicatesWorkspace.Visibility == Visibility.Visible)
+            {
+                ShowSearchWorkspace();
+                FocusSearchBar();
+                e.Handled = true;
+                return;
+            }
+            _officePreviewCts?.Cancel();
             _keyboardHook?.MarkWindowHidden();
             _previewControl?.UnloadPreview();
             Hide();
@@ -811,13 +1146,18 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Ctrl + P to toggle preview panel
+        // Ctrl + P to toggle between compact list and preview layout
         if (e.Key == Key.P && Keyboard.Modifiers == ModifierKeys.Control)
         {
-            ViewModel?.TogglePreview();
-            UpdateWindowWidth(ViewModel?.IsPreviewVisible ?? false);
-            UpdateNativePreview();
-            FocusSearchBar();
+            SetLayoutMode(!(ViewModel?.IsPreviewVisible ?? false));
+            e.Handled = true;
+            return;
+        }
+
+        // Ctrl + J to jump/send selected result to an active Windows Open/Save dialog
+        if (e.Key == Key.J && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            JumpToDialog_Click(this, new RoutedEventArgs());
             e.Handled = true;
             return;
         }
@@ -1055,10 +1395,7 @@ public partial class MainWindow : Window
 
     private void BadgePreview_Click(object sender, MouseButtonEventArgs e)
     {
-        ViewModel?.TogglePreview();
-        UpdateWindowWidth(ViewModel?.IsPreviewVisible ?? false);
-        UpdateNativePreview();
-        FocusSearchBar();
+        SetLayoutMode(!(ViewModel?.IsPreviewVisible ?? false));
     }
 
     private void BadgeOpen_Click(object sender, MouseButtonEventArgs e)
@@ -1088,11 +1425,7 @@ public partial class MainWindow : Window
         CopyFileToClipboard(selected.FullPath);
     }
 
-    private void BadgeSettings_Click(object sender, MouseButtonEventArgs e)
-    {
-        var settingsWin = new SettingsWindow { Owner = this };
-        settingsWin.ShowDialog();
-    }
+    private void BadgeSettings_Click(object sender, MouseButtonEventArgs e) => OpenSettings();
 
     public void UpdateHotkeyBadge()
     {
@@ -1137,22 +1470,14 @@ public partial class MainWindow : Window
         }
         if (NativePreviewHost != null)
         {
-            if (Math.Abs(_previewZoom - 1.0) < 0.01)
-            {
-                NativePreviewHost.Width = double.NaN;
-                NativePreviewHost.Height = double.NaN;
-            }
-            else
-            {
-                NativePreviewHost.Width = 420 * _previewZoom;
-                NativePreviewHost.Height = 440 * _previewZoom;
-            }
+            // Keep NativePreviewHost stretched to the full preview pane; fixed dimensions shrink COM previews.
+            NativePreviewHost.Width = double.NaN;
+            NativePreviewHost.Height = double.NaN;
+            _previewControl?.SyncRect();
         }
         if (PdfWebView != null && PdfWebView.CoreWebView2 != null)
         {
             PdfWebView.ZoomFactor = _previewZoom;
-            _ = PdfWebView.CoreWebView2.ExecuteScriptAsync(
-                "setTimeout(() => { const el = document.scrollingElement || document.documentElement; if (el && el.scrollWidth > el.clientWidth) { el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2; } }, 30);");
         }
     }
 
@@ -1184,7 +1509,8 @@ public partial class MainWindow : Window
             long wParam = msg.wParam.ToInt64();
             int delta = (short)((wParam >> 16) & 0xFFFF);
 
-            if (ViewModel?.IsPreviewVisible == true && ((wParam & MK_CONTROL) != 0 || (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control))
+            if (ViewModel?.IsPreviewVisible == true && PreviewPane.IsMouseOver &&
+                ((wParam & MK_CONTROL) != 0 || (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control))
             {
                 ApplyPreviewZoom(_previewZoom + (delta > 0 ? 0.1 : -0.1));
                 handled = true;
@@ -1260,34 +1586,6 @@ public partial class MainWindow : Window
         _keyboardHook?.MarkWindowHidden();
         _previewControl?.UnloadPreview();
         Hide();
-    }
-
-    private void FilterPill_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is System.Windows.Controls.Button btn && btn.Tag is string category && ViewModel != null)
-        {
-            ViewModel.ActiveCategoryFilter = category;
-            var buttons = new[] { FilterAllBtn, FilterAppBtn, FilterFileBtn, FilterFolderBtn, FilterDocBtn };
-            foreach (var b in buttons)
-            {
-                if (b?.Template?.FindName("PillBorder", b) is System.Windows.Controls.Border border &&
-                    b.Template.FindName("PillText", b) is System.Windows.Controls.TextBlock text)
-                {
-                    bool isActive = b == btn;
-                    if (isActive)
-                    {
-                        border.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "AccentBlue");
-                        text.Foreground = System.Windows.Media.Brushes.White;
-                    }
-                    else
-                    {
-                        border.Background = System.Windows.Media.Brushes.Transparent;
-                        text.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "SubtitleText");
-                    }
-                    text.FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Medium;
-                }
-            }
-        }
     }
 
     private void TitleBar_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)

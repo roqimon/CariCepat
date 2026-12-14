@@ -26,10 +26,19 @@ public class AppSettings
     public string SharedFolders { get; set; } = string.Empty;
     public double WindowWidth { get; set; } = 960;
     public double WindowHeight { get; set; } = 580;
+    public double CompactWindowWidth { get; set; } = 720;
+    public double CompactWindowHeight { get; set; } = 440;
+
     public bool IsPreviewVisible { get; set; } = true;
+    public bool AutoHideOnDeactivate { get; set; } = true;
+    public bool ContentSearchEnabled { get; set; } = false;
     public double PreviewZoom { get; set; } = 1.0;
     public string Theme { get; set; } = "System";
     public bool BackgroundIndexingEnabled { get; set; } = true;
+    public bool EnableOcrIndexing { get; set; } = false;
+    public bool ExplorerContextMenuEnabled { get; set; } = false;
+    public string DefaultSourceFilter { get; set; } = "Semua";
+    public string DefaultCategoryFilter { get; set; } = "Semua";
 
     public (int vkCode, bool alt, bool ctrl, bool shift, bool win) GetHotkeyTuple()
     {
