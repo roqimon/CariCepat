@@ -24,7 +24,7 @@
    <Setter Property="VerticalContentAlignment" Value="Center"/>
    <Setter Property="HorizontalContentAlignment" Value="Center"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-    <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+    <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="14" Padding="{TemplateBinding Padding}">
      <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
     </Border>
     <ControlTemplate.Triggers>
@@ -45,7 +45,7 @@
   <Style x:Key="CloseIconButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
    <Setter Property="Foreground" Value="{DynamicResource SubtitleText}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-    <Border x:Name="CloseSurface" Background="{TemplateBinding Background}" CornerRadius="10">
+    <Border x:Name="CloseSurface" Background="{TemplateBinding Background}" CornerRadius="14">
      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
     </Border>
     <ControlTemplate.Triggers>
@@ -74,25 +74,23 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
 
-  <!-- Kotak pencarian: permukaan putih radius 12, garis netral + garis aksen tipis saat fokus. -->
+  <!-- Kotak pencarian: pill penuh, garis aksen lembut saat fokus. -->
   <Style x:Key="SearchSurfaceStyle" TargetType="Border">
    <Setter Property="Background" Value="{DynamicResource SearchBoxBackground}"/>
    <Setter Property="BorderBrush" Value="{DynamicResource SearchBoxBorder}"/>
    <Setter Property="BorderThickness" Value="1"/>
-   <Setter Property="CornerRadius" Value="12"/>
-  </Style>
-  <Style x:Key="SearchFocusUnderline" TargetType="Border">
-   <Setter Property="Opacity" Value="0"/>
+   <Setter Property="CornerRadius" Value="28"/>
    <Style.Triggers>
-    <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=Border}}" Value="True">
-     <Setter Property="Opacity" Value="1"/>
-    </DataTrigger>
+    <Trigger Property="IsKeyboardFocusWithin" Value="True">
+     <Setter Property="BorderBrush" Value="{DynamicResource AccentBlue}"/>
+     <Setter Property="BorderThickness" Value="1.5"/>
+    </Trigger>
    </Style.Triggers>
   </Style>
 
   <!-- Kartu panel (hasil, pratinjau, duplikat). -->
   <Style x:Key="PanelCard" TargetType="Border">
-   <Setter Property="CornerRadius" Value="12"/>
+   <Setter Property="CornerRadius" Value="18"/>
    <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}"/>
    <Setter Property="BorderThickness" Value="1"/>
   </Style>
@@ -106,7 +104,10 @@
   <Style x:Key="ModernMenuItem" TargetType="MenuItem"><Setter Property="Padding" Value="10,7"/></Style>
  </Window.Resources>
 
- <Border x:Name="WindowSurface" CornerRadius="16" Background="{DynamicResource WindowBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" Padding="0">
+ <!-- Bingkai jendela: satu kartu putih bersudut besar, tanpa pita abu-abu
+      atau bayangan tebal. Saat maximize radius dinolkan. -->
+ <Grid x:Name="ChromeRoot" Background="Transparent">
+  <Border x:Name="WindowSurface" CornerRadius="26" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" Padding="0">
   <Grid>
    <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/><RowDefinition Height="38"/></Grid.RowDefinitions>
 
@@ -114,7 +115,7 @@
    <Grid Margin="18,0,10,0" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-     <Border Width="24" Height="24" Background="{DynamicResource AccentBlue}" CornerRadius="7" Margin="0,0,9,0">
+     <Border Width="24" Height="24" Background="{DynamicResource AccentBlue}" CornerRadius="9" Margin="0,0,9,0">
       <Path Data="M10,4 A6,6 0 1 0 10,16 A6,6 0 1 0 10,4 M14.5,14.5 L20,20" Stroke="White" StrokeThickness="1.9" Width="15" Height="15" Stretch="Uniform"/>
      </Border>
      <TextBlock Text="QuickFind" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -142,7 +143,6 @@
         <TextBlock Grid.Column="1" Text="Cari file, folder, atau isi dokumen" Foreground="{DynamicResource WatermarkText}" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding QueryText}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
         <Button Grid.Column="2" Click="CopyCalculatorResult_Click" Content="{Binding CalculatorResultText}" Visibility="{Binding HasCalculatorResult, Converter={StaticResource BoolToVisConverter}}" Foreground="{DynamicResource AccentBlue}" ToolTip="Salin hasil perhitungan"/>
         <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="&#xE8BB;" Click="ClearSearch_Click" ToolTip="Bersihkan pencarian"/>
-        <Border Grid.Column="0" Grid.ColumnSpan="4" Height="2" Margin="0,0,0,1" CornerRadius="1" VerticalAlignment="Bottom" Background="{DynamicResource AccentBlue}" Style="{StaticResource SearchFocusUnderline}" IsHitTestVisible="False"/>
        </Grid>
       </Border>
       <Button x:Name="ExportResultsButton" Grid.Column="1" Style="{StaticResource IconButton}" Width="40" Height="40" Margin="10,0,0,0" Content="&#xEDE1;" Click="ExportResults_Click" ToolTip="Ekspor hasil ke CSV / TXT / HTML"/>
@@ -187,8 +187,8 @@
           <MenuItem Header="Ekspor daftar hasil…" Click="ExportResults_Click"/>
           <MenuItem Header="Jalankan sebagai administrator" Click="ContextRunAsAdmin_Click"/>
          </ContextMenu></ListBox.ContextMenu>
-         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Padding" Value="10,8"/><Setter Property="Margin" Value="0,1"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><EventSetter Event="MouseDoubleClick" Handler="ListBoxItem_MouseDoubleClick"/>
-          <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="ItemBorder" Padding="{TemplateBinding Padding}" CornerRadius="9" BorderThickness="1" BorderBrush="Transparent" Background="Transparent"><ContentPresenter/></Border><ControlTemplate.Triggers>
+         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Padding" Value="12,9"/><Setter Property="Margin" Value="0,2"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><EventSetter Event="MouseDoubleClick" Handler="ListBoxItem_MouseDoubleClick"/>
+          <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="ItemBorder" Padding="{TemplateBinding Padding}" CornerRadius="14" BorderThickness="1" BorderBrush="Transparent" Background="Transparent"><ContentPresenter/></Border><ControlTemplate.Triggers>
            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource ItemHoverBackground}"/></Trigger>
            <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource ItemSelectedBackground}"/><Setter TargetName="ItemBorder" Property="BorderBrush" Value="{DynamicResource ItemSelectedBorder}"/></Trigger>
           </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
@@ -203,14 +203,14 @@
          </Grid></DataTemplate></ListBox.ItemTemplate>
         </ListBox>
         <StackPanel x:Name="EmptyStateCompactPanel" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16" Visibility="Collapsed">
-         <Border Width="40" Height="40" CornerRadius="12" Background="{DynamicResource ItemHoverBackground}" HorizontalAlignment="Center" Margin="0,0,0,12">
+         <Border Width="40" Height="40" CornerRadius="14" Background="{DynamicResource ItemHoverBackground}" HorizontalAlignment="Center" Margin="0,0,0,12">
           <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE721;" FontSize="16" Foreground="{DynamicResource MutedText}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
          </Border>
          <TextBlock Text="Ketik untuk mencari" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{DynamicResource SubtitleText}"/>
          <TextBlock Text="Nama file, folder, atau isi dokumen." FontSize="10.5" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource MutedText}" Margin="0,5,0,0"/>
         </StackPanel>
         <StackPanel x:Name="EmptyStatePanel" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24" Visibility="Collapsed">
-         <Border Width="56" Height="56" CornerRadius="18" Background="{DynamicResource ItemSelectedBackground}" HorizontalAlignment="Center" Margin="0,0,0,16">
+         <Border Width="56" Height="56" CornerRadius="22" Background="{DynamicResource ItemSelectedBackground}" HorizontalAlignment="Center" Margin="0,0,0,16">
           <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE721;" FontSize="22" Foreground="{DynamicResource AccentBlue}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
          </Border>
          <TextBlock x:Name="EmptyStateTitle" Text="Temukan yang Anda butuhkan" FontSize="14.5" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{DynamicResource MainText}"/>
@@ -268,14 +268,14 @@
           <ItemsControl ItemsSource="{Binding SelectedResult.PreviewFolderItems}"><ItemsControl.ItemTemplate><DataTemplate><StackPanel Orientation="Horizontal" Margin="0,7"><Image Source="{Binding Icon}" Width="20" Height="20" Margin="0,0,10,0"/><TextBlock Text="{Binding Name}" Foreground="{DynamicResource MainText}" VerticalAlignment="Center" FontSize="12.5"/></StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
          </ScrollViewer>
          <StackPanel x:Name="PreviewPlaceholder" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24" Visibility="Collapsed" IsHitTestVisible="False">
-          <Border Width="48" Height="48" CornerRadius="14" Background="{DynamicResource ItemHoverBackground}" HorizontalAlignment="Center">
+          <Border Width="48" Height="48" CornerRadius="16" Background="{DynamicResource ItemHoverBackground}" HorizontalAlignment="Center">
            <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE7BA;" FontSize="19" Foreground="{DynamicResource MutedText}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Border>
           <TextBlock Text="Pratinjau tidak tersedia" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource SubtitleText}" Margin="0,14,0,0" HorizontalAlignment="Center"/>
           <TextBlock Text="Pilih item lain, atau buka dokumennya langsung dengan Enter." Foreground="{DynamicResource MutedText}" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="280"/>
          </StackPanel>
          <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding HasSelectedResult, Converter={StaticResource InverseBoolToVisConverter}}" Margin="24">
-          <Border Width="56" Height="56" CornerRadius="18" Background="{DynamicResource ItemSelectedBackground}" HorizontalAlignment="Center">
+          <Border Width="56" Height="56" CornerRadius="22" Background="{DynamicResource ItemSelectedBackground}" HorizontalAlignment="Center">
            <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE8A5;" FontSize="22" Foreground="{DynamicResource AccentBlue}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Border>
           <TextBlock Text="Ruang untuk membaca" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource MainText}" Margin="0,16,0,0" HorizontalAlignment="Center"/>
@@ -351,5 +351,6 @@
     </DockPanel>
    </Border>
   </Grid>
- </Border>
+  </Border>
+ </Grid>
 </Window>

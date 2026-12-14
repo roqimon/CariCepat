@@ -141,7 +141,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         ApplyCurrentTheme();
         _indexUiTimer.Tick += (_, _) => { ViewModel?.RefreshIndexPresentation(); UpdateEmptyState(); };
-        SourceInitialized += (s, e) => EnableAcrylicBlur();
+        SourceInitialized += (s, e) => { EnableAcrylicBlur(); UpdateChromeShape(); };
+        StateChanged += (s, e) => UpdateChromeShape();
+
         var s = Services.SettingsService.Current;
         if (s.IsPreviewVisible)
         {
@@ -1586,6 +1588,13 @@ public partial class MainWindow : Window
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    /// <summary>Sudut kartu jendela: besar saat normal, rata saat dimaksimalkan.</summary>
+    private void UpdateChromeShape()
+    {
+        bool maximized = WindowState == WindowState.Maximized;
+        WindowSurface.CornerRadius = new CornerRadius(maximized ? 0 : 26);
+    }
 
     private void EnableAcrylicBlur()
     {

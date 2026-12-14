@@ -32,9 +32,9 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <Border x:Name="ButtonBase" CornerRadius="9" Background="{TemplateBinding Background}"
+                            <Border x:Name="ButtonBase" CornerRadius="12" Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"/>
-                            <Border x:Name="ButtonHover" CornerRadius="9" Background="#000000" Opacity="0" IsHitTestVisible="False"/>
+                            <Border x:Name="ButtonHover" CornerRadius="12" Background="#000000" Opacity="0" IsHitTestVisible="False"/>
                             <ContentPresenter Margin="{TemplateBinding Padding}"
                                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="Center" RecognizesAccessKey="True"/>
@@ -58,7 +58,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
                         <StackPanel Orientation="Horizontal" Background="Transparent">
-                            <Border x:Name="Box" Width="18" Height="18" CornerRadius="5" VerticalAlignment="Center"
+                            <Border x:Name="Box" Width="18" Height="18" CornerRadius="6" VerticalAlignment="Center"
                                     Background="{DynamicResource SearchBoxBackground}" BorderBrush="{DynamicResource SearchBoxBorder}" BorderThickness="1">
                                 <Path x:Name="Tick" Data="M2.5,6.5 L5.6,9.6 L11.5,3.4" Stroke="White" StrokeThickness="1.8"
                                       StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
@@ -117,7 +117,7 @@
             <Setter Property="Background" Value="{DynamicResource CardBackground}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="CornerRadius" Value="16"/>
             <Setter Property="Padding" Value="18"/>
             <Setter Property="Margin" Value="0,0,0,14"/>
         </Style>
@@ -125,7 +125,7 @@
     <Border Background="{DynamicResource WindowBackground}"
             BorderBrush="{DynamicResource BorderColor}"
             BorderThickness="1"
-            CornerRadius="12">
+            CornerRadius="24">
         <Border.Effect>
             <DropShadowEffect BlurRadius="32" ShadowDepth="10" Opacity="0.55" Color="#000000"/>
         </Border.Effect>
@@ -140,7 +140,7 @@
                     Background="{DynamicResource HeaderBackground}"
                     BorderBrush="{DynamicResource BorderColor}"
                     BorderThickness="0,0,0,1"
-                    CornerRadius="12,12,0,0"
+                    CornerRadius="18,18,0,0"
                     Padding="16,12"
                     MouseLeftButtonDown="Header_MouseLeftButtonDown">
                 <Grid>
@@ -177,7 +177,7 @@
                         Background="{DynamicResource SidebarBackground}"
                         BorderBrush="{DynamicResource BorderColor}"
                         BorderThickness="0,0,1,0"
-                        CornerRadius="0,0,0,12"
+                        CornerRadius="0,0,0,18"
                         Padding="14,20">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -188,7 +188,7 @@
 
                         <!-- App Branding -->
                         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="4,0,0,22">
-                            <Border Width="36" Height="36" CornerRadius="9" Background="{DynamicResource AccentBlue}" Margin="0,0,10,0">
+                            <Border Width="36" Height="36" CornerRadius="11" Background="{DynamicResource AccentBlue}" Margin="0,0,10,0">
                                 <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE713;" FontSize="17" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <StackPanel VerticalAlignment="Center">
@@ -199,31 +199,31 @@
 
                         <!-- Navigation Menu -->
                         <StackPanel Grid.Row="1">
-                            <Border x:Name="NavUmum" Tag="Umum" Cursor="Hand" MouseLeftButtonUp="SidebarNav_Click" Background="{DynamicResource ItemSelectedBackground}" CornerRadius="9" Padding="11,10" Margin="0,0,0,3">
+                            <Border x:Name="NavUmum" Tag="Umum" Cursor="Hand" MouseLeftButtonUp="SidebarNav_Click" Background="{DynamicResource ItemSelectedBackground}" CornerRadius="12" Padding="11,10" Margin="0,0,0,3">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE80F;" FontSize="13" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource AccentBlue}"/>
                                     <TextBlock Text="Umum &amp; Startup" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBlue}" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
-                            <Border x:Name="NavHotkey" Tag="Hotkey" Cursor="Hand" MouseLeftButtonUp="SidebarNav_Click" Background="Transparent" CornerRadius="9" Padding="11,10" Margin="0,0,0,3">
+                            <Border x:Name="NavHotkey" Tag="Hotkey" Cursor="Hand" MouseLeftButtonUp="SidebarNav_Click" Background="Transparent" CornerRadius="12" Padding="11,10" Margin="0,0,0,3">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE765;" FontSize="13" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource SubtitleText}"/>
                                     <TextBlock Text="Hotkey &amp; Pintasan" FontSize="12.5" Foreground="{DynamicResource SubtitleText}" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
-                            <Border x:Name="NavTampilan" Tag="Tampilan" Cursor="Hand" MouseLeftButtonUp="SidebarNav_Click" Background="Transparent" CornerRadius="9" Padding="11,10" Margin="0,0,0,3">
+                            <Border x:Name="NavTampilan" Tag="Tampilan" Cursor="Hand" MouseLeftButtonUp="SidebarNav_Click" Background="Transparent" CornerRadius="12" Padding="11,10" Margin="0,0,0,3">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE790;" FontSize="13" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource SubtitleText}"/>
                                     <TextBlock Text="Tampilan &amp; Preview" FontSize="12.5" Foreground="{DynamicResource SubtitleText}" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
-                            <Border x:Name="NavIndeks" Tag="Indeks" Cursor="Hand" MouseLeftButtonUp="SidebarNav_Click" Background="Transparent" CornerRadius="9" Padding="11,10" Margin="0,0,0,3">
+                            <Border x:Name="NavIndeks" Tag="Indeks" Cursor="Hand" MouseLeftButtonUp="SidebarNav_Click" Background="Transparent" CornerRadius="12" Padding="11,10" Margin="0,0,0,3">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE8F1;" FontSize="13" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource SubtitleText}"/>
                                     <TextBlock Text="Indeks &amp; Filter File" FontSize="12.5" Foreground="{DynamicResource SubtitleText}" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
-                            <Border x:Name="NavTentang" Tag="Tentang" Cursor="Hand" MouseLeftButtonUp="SidebarNav_Click" Background="Transparent" CornerRadius="9" Padding="11,10">
+                            <Border x:Name="NavTentang" Tag="Tentang" Cursor="Hand" MouseLeftButtonUp="SidebarNav_Click" Background="Transparent" CornerRadius="12" Padding="11,10">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE946;" FontSize="13" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource SubtitleText}"/>
                                     <TextBlock Text="Tentang &amp; Diagnostik" FontSize="12.5" Foreground="{DynamicResource SubtitleText}" VerticalAlignment="Center"/>
@@ -256,7 +256,7 @@
                     <ScrollViewer x:Name="SettingsScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
                         <StackPanel>
                             <!-- TAB 1: Umum & Startup -->
-                            <Border x:Name="PanelUmum" Visibility="Visible" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+                            <Border x:Name="PanelUmum" Visibility="Visible" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="16" Padding="18" Margin="0,0,0,14">
                                 <StackPanel>
                                     <TextBlock Text="Perilaku &amp; Startup" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource MainText}" Margin="0,0,0,12"/>
                                     <CheckBox x:Name="RunOnStartupCheck"
@@ -283,7 +283,7 @@
                             </Border>
 
                             <!-- TAB 2: Hotkey & Pintasan -->
-                            <Border x:Name="PanelHotkey" Visibility="Collapsed" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+                            <Border x:Name="PanelHotkey" Visibility="Collapsed" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="16" Padding="18" Margin="0,0,0,14">
                                 <StackPanel>
                                     <Grid Margin="0,0,0,8">
                                         <Grid.ColumnDefinitions>
@@ -291,7 +291,7 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Grid.Column="0" Text="Global Hotkey" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource MainText}" VerticalAlignment="Center"/>
-                                        <Border Grid.Column="1" Background="#064E3B" BorderBrush="#065F46" BorderThickness="1" CornerRadius="10" Padding="8,3">
+                                        <Border Grid.Column="1" Background="#064E3B" BorderBrush="#065F46" BorderThickness="1" CornerRadius="999" Padding="8,3">
                                             <TextBlock Text="✓ Aktif — Diterapkan langsung" FontSize="10.5" FontWeight="SemiBold" Foreground="#34D399"/>
                                         </Border>
                                     </Grid>
@@ -329,7 +329,7 @@
 
                             <!-- TAB 3: Tampilan & Preview -->
                             <StackPanel x:Name="PanelTampilan" Visibility="Collapsed">
-                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="16" Padding="18" Margin="0,0,0,14">
                                     <StackPanel>
                                         <TextBlock Text="Tema Aplikasi" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource MainText}" Margin="0,0,0,4"/>
                                         <TextBlock Text="Secara default mengikuti pengaturan tema Windows Anda." FontSize="11.5" Foreground="{DynamicResource MutedText}" Margin="0,0,0,12"/>
@@ -365,7 +365,7 @@
                                         </Grid>
                                     </StackPanel>
                                 </Border>
-                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="16" Padding="18" Margin="0,0,0,14">
                                     <StackPanel>
                                         <TextBlock Text="Mode Tampilan" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource MainText}" Margin="0,0,0,4"/>
                                         <TextBlock Text="Pilih tampilan jendela pencarian: daftar file saja agar ringkas, atau dengan panel pratinjau dokumen. Bisa diganti kapan saja lewat Ctrl+P di jendela utama."
@@ -387,7 +387,7 @@
                                                    FontSize="11" Foreground="{DynamicResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,0"/>
                                     </StackPanel>
                                 </Border>
-                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="16" Padding="18" Margin="0,0,0,14">
                                     <StackPanel>
                                         <TextBlock Text="Pencarian Isi Dokumen" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource MainText}" Margin="0,0,0,4"/>
                                         <TextBlock Text="Saat aktif, kata kunci juga dicocokkan dengan teks di dalam PDF, Office, dan dokumen teks — bukan hanya nama file."
@@ -402,7 +402,7 @@
                                                    FontSize="11" Foreground="{DynamicResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,0"/>
                                     </StackPanel>
                                 </Border>
-                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="16" Padding="18" Margin="0,0,0,14">
                                     <StackPanel>
                                         <TextBlock Text="Sembunyikan Otomatis" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource MainText}" Margin="0,0,0,6"/>
                                         <CheckBox x:Name="AutoHideCheck"
@@ -421,7 +421,7 @@
                             <!-- TAB 4: Indeks & Filter File -->
                             <StackPanel x:Name="PanelIndeks" Visibility="Collapsed">
                                 <!-- Card 1: Live Content Indexing -->
-                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="16" Padding="18" Margin="0,0,0,14">
                                     <StackPanel>
                                         <Grid Margin="0,0,0,4">
                                             <Grid.ColumnDefinitions>
@@ -492,7 +492,7 @@
                                 </Border>
 
                                 <!-- Card 2: Filter Hasil Pencarian (Default: Semua) -->
-                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="16" Padding="18" Margin="0,0,0,14">
                                     <StackPanel>
                                         <TextBlock Text="Filter Hasil Pencarian" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource MainText}" Margin="0,0,0,4"/>
                                         <TextBlock Text="Secara default menampilkan semua sumber dan semua jenis hasil." FontSize="11.5" Foreground="{DynamicResource MutedText}" Margin="0,0,0,10"/>
@@ -514,7 +514,7 @@
                                 </Border>
 
                                 <!-- Card 3: Filter Ekstensi & OCR -->
-                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="16" Padding="18" Margin="0,0,0,14">
                                     <StackPanel>
                                         <TextBlock Text="Filter Ekstensi &amp; Kategori Cepat" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource MainText}" Margin="0,0,0,10"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
@@ -523,7 +523,7 @@
                                             <RadioButton x:Name="ExtExcludeRadio" GroupName="ExtMode" Content="Kecualikan Ekstensi" Foreground="{DynamicResource MainText}" Checked="ExtMode_Changed"/>
                                         </StackPanel>
 
-                                        <Border x:Name="ExtensionsPanel" Background="{DynamicResource PreviewBoxBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="8" Padding="12">
+                                        <Border x:Name="ExtensionsPanel" Background="{DynamicResource PreviewBoxBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="12" Padding="12">
                                             <StackPanel>
                                                 <WrapPanel x:Name="ExtensionsCheckList" Orientation="Horizontal" Margin="0,0,0,10"/>
                                                 <TextBlock Text="Ekstensi tambahan (pisahkan dengan koma, misal: .psd, .ai, .dwg):"
@@ -551,7 +551,7 @@
                                 </Border>
 
                                 <!-- Card 3: Shared / Network Folders -->
-                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="12" Padding="18" Margin="0,0,0,14">
+                                <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="16" Padding="18" Margin="0,0,0,14">
                                     <StackPanel>
                                         <TextBlock Text="Folder tambahan / jaringan (opsional)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource MainText}" Margin="0,0,0,4"/>
                                         <TextBlock Text="Satu folder per baris. Disinkronkan langsung dengan daftar folder pencarian &amp; indeks." FontSize="11" Foreground="{DynamicResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
@@ -572,7 +572,7 @@
                             </StackPanel>
 
                             <!-- TAB 5: Tentang & Diagnostik -->
-                            <Border x:Name="PanelTentang" Visibility="Collapsed" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="12" Padding="18">
+                            <Border x:Name="PanelTentang" Visibility="Collapsed" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" CornerRadius="16" Padding="18">
                                 <StackPanel>
                                     <TextBlock Text="QuickFind v1.2.4" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource MainText}" Margin="0,0,0,6"/>
                                     <TextBlock Text="Mesin Pencarian: Everything SDK + .NET 9 WPF" FontSize="12" Foreground="{DynamicResource SubtitleText}" Margin="0,0,0,4"/>
