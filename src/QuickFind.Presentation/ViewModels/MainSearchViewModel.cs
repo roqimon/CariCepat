@@ -673,6 +673,9 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
                             return (IReadOnlyList<SearchResultItem>)Array.Empty<SearchResultItem>();
                         await Task.Delay(250, contentToken);
                         Interlocked.Exchange(ref _contentErrors, 0);
+                        // Batas aman: pencarian isi live tidak boleh menyusuri seluruh drive.
+                        // Sisanya ditangani indeks latar belakang yang sudah berjalan.
+                        const int MaxLiveCandidates = 600;
 
                         var configuredRoots = Volatile.Read(ref _contentIndexFolders);
                         var searchRoots = parsedQuery.ScopePaths.Count > 0
@@ -691,7 +694,8 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
                                 (parsedQuery.AllowedExtensions == null || parsedQuery.AllowedExtensions.Contains(Path.GetExtension(path))) &&
                                 (parsedQuery.ScopePaths.Count == 0 || parsedQuery.ScopePaths.Any(s => BackgroundContentIndexer.IsPathWithinFolder(path, s))) &&
                                 (!_contentIndexer.HasCurrentEntry(path) ||
-                                 !configuredRoots.Any(root => BackgroundContentIndexer.IsPathWithinFolder(path, root))));
+                                 !configuredRoots.Any(root => BackgroundContentIndexer.IsPathWithinFolder(path, root))))
+                            .Take(MaxLiveCandidates);
 
                         int remaining = Math.Max(0, 25 - cachedResults.Count);
                         var liveResults = remaining > 0

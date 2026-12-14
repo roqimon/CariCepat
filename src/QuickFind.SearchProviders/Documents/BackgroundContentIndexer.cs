@@ -299,8 +299,7 @@ public sealed class BackgroundContentIndexer : IDisposable
     {
         if (_disposed || string.IsNullOrWhiteSpace(path)) return;
         if (path.Equals(_cacheFilePath, StringComparison.OrdinalIgnoreCase)) return;
-        string ext = Path.GetExtension(path);
-        if (!DocumentTextExtractor.IsSupportedForContentSearch(ext)) return;
+        if (!DocumentTextExtractor.IsSupportedForContentSearch(path)) return;
         if (ContentCandidateEnumerator.ShouldSkipPath(path)) return;
 
         _pendingWatcherPaths[path] = Environment.TickCount64;
@@ -362,7 +361,7 @@ public sealed class BackgroundContentIndexer : IDisposable
                     {
                         if (_disposed) break;
                         if (!_pendingWatcherPaths.TryRemove(path, out _)) continue;
-                        if (!File.Exists(path) || !DocumentTextExtractor.IsSupportedForContentSearch(Path.GetExtension(path))) continue;
+                        if (!File.Exists(path) || !DocumentTextExtractor.IsSupportedForContentSearch(path)) continue;
                         try
                         {
                             var info = new FileInfo(path);

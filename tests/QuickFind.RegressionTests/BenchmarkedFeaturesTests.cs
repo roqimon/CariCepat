@@ -150,6 +150,38 @@ public sealed class BenchmarkedFeaturesTests
         }
     }
 
+
+    [TestMethod]
+    public async Task ContentSearch_CoversTextFilesOutsideTheDocumentWhitelist()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "QuickFindTextLike", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            string csPath = Path.Combine(root, "RekapServis.cs");
+            await File.WriteAllTextAsync(csPath, "public class RekapServis { string catatan = \"penggantian silinder kopling\"; }");
+
+            string noExtPath = Path.Combine(root, "catatan-tanpa-ekstensi");
+            await File.WriteAllTextAsync(noExtPath, "Jadwal servis hidrolik unit PC200 minggu depan.");
+
+            string binPath = Path.Combine(root, "data-cache.qqx");
+            await File.WriteAllBytesAsync(binPath, new byte[] { 0x00, 0x01, 0x02, 0x00, 0xFF, 0x00, 0x10 });
+
+            var provider = new FullTextDocumentSearchProvider();
+            Assert.IsTrue(DocumentTextExtractor.IsSupportedForContentSearch(csPath), ".cs harus ikut dicari isinya.");
+            Assert.IsTrue(DocumentTextExtractor.IsSupportedForContentSearch(noExtPath), "File teks tanpa ekstensi harus ikut.");
+            Assert.IsFalse(DocumentTextExtractor.IsSupportedForContentSearch(binPath), "File biner tidak boleh dibaca sebagai teks.");
+
+            Assert.AreEqual(1, (await provider.SearchContentAsync(new[] { csPath }, "silinder kopling")).Count);
+            Assert.AreEqual(1, (await provider.SearchContentAsync(new[] { noExtPath }, "hidrolik unit PC200")).Count);
+            Assert.AreEqual(0, (await provider.SearchContentAsync(new[] { binPath }, "hidrolik")).Count);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
     [TestMethod]
     public async Task DocumentTextExtractor_ExtractsOdtOdsOdpEmlAndZipArchives()
     {

@@ -39,11 +39,82 @@ public static class DocumentTextExtractor
         ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"
     };
 
-    public static bool IsSupportedForContentSearch(string extension)
+    /// <summary>
+    /// Teks polos di luar daftar dokumen resmi: source code, konfigurasi, skrip,
+    /// markup. Semua ini ikut dicari saat "Cek isi" aktif tanpa perlu konversi.
+    /// </summary>
+    public static readonly IReadOnlySet<string> TextLikeExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        if (string.IsNullOrWhiteSpace(extension)) return false;
-        return SupportedExtensions.Contains(extension) ||
-               (EnableOcrExtraction && OcrImageExtensions.Contains(extension));
+        ".cs", ".csx", ".vb", ".fs", ".java", ".kt", ".kts", ".scala", ".groovy",
+        ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hxx", ".m", ".mm", ".swift",
+        ".go", ".rs", ".py", ".pyw", ".rb", ".php", ".pl", ".pm", ".lua", ".r", ".jl",
+        ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte", ".dart",
+        ".html", ".htm", ".xhtml", ".css", ".scss", ".sass", ".less", ".styl",
+        ".sql", ".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sh", ".bash", ".zsh",
+        ".reg", ".inf", ".manifest", ".config", ".conf", ".cfg", ".properties",
+        ".toml", ".gradle", ".sln", ".csproj", ".vbproj", ".props", ".targets", ".nuspec",
+        ".rtf", ".tex", ".bib", ".rst", ".adoc", ".diff", ".patch", ".asm", ".srt", ".vtt",
+        ".env", ".gitignore", ".dockerfile", ".make", ".mk", ".rsp", ".http", ".rest"
+    };
+
+    /// <summary>Format biner yang tidak pernah dibaca sebagai teks.</summary>
+    private static readonly IReadOnlySet<string> BinaryExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".dll", ".sys", ".msi", ".pdb", ".lib", ".obj", ".bin", ".dat", ".db", ".sqlite",
+        ".zip", ".rar", ".7z", ".gz", ".tar", ".iso", ".cab", ".msix", ".appx", ".nupkg",
+        ".mp3", ".wav", ".flac", ".ogg", ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".webm",
+        ".ttf", ".otf", ".woff", ".woff2", ".eot", ".ico", ".icns", ".psd", ".ai", ".eps",
+        ".class", ".jar", ".pyc", ".pyd", ".so", ".dylib", ".wasm", ".map",
+        ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".gif", ".webp", ".heic", ".raw",
+        ".doc", ".docx", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pdf",
+        ".odt", ".ods", ".odp", ".eml", ".msg", ".lnk", ".pf", ".etl", ".dmp", ".lock"
+    };
+
+    /// <summary>
+    /// Menerima ekstensi (".cs") maupun path penuh. Path dipakai untuk menebak
+    /// file tanpa ekstensi atau ekstensi tak dikenal lewat isi awalnya.
+    /// </summary>
+    public static bool IsSupportedForContentSearch(string extensionOrPath)
+    {
+        if (string.IsNullOrWhiteSpace(extensionOrPath)) return false;
+        bool looksLikePath = extensionOrPath.Contains(Path.DirectorySeparatorChar)
+                             || extensionOrPath.Contains(Path.AltDirectorySeparatorChar)
+                             || extensionOrPath.IndexOf(':') > 0;
+        string ext = looksLikePath || !extensionOrPath.StartsWith('.')
+            ? Path.GetExtension(extensionOrPath).ToLowerInvariant()
+            : extensionOrPath.ToLowerInvariant();
+
+        if (SupportedExtensions.Contains(ext)) return true;
+        if (EnableOcrExtraction && OcrImageExtensions.Contains(ext)) return true;
+        if (TextLikeExtensions.Contains(ext)) return true;
+        if (BinaryExtensions.Contains(ext)) return false;
+        // Ekstensi asing / tanpa ekstensi: putuskan dari beberapa kilobyte pertama.
+        return looksLikePath && File.Exists(extensionOrPath) && LooksLikeText(extensionOrPath);
+    }
+
+    /// <summary>Teks jika tidak ada byte NUL dan mayoritas karakter dapat dicetak.</summary>
+    public static bool LooksLikeText(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var buffer = new byte[8192];
+            int read = stream.Read(buffer, 0, buffer.Length);
+            if (read <= 0) return false;
+            int printable = 0;
+            for (int i = 0; i < read; i++)
+            {
+                byte b = buffer[i];
+                if (b == 0) return false;
+                if (b == 9 || b == 10 || b == 13 || (b >= 32 && b < 127) || b >= 160) printable++;
+            }
+            // UTF-8/ANSI teks normal selalu jauh di atas 90% karakter tercetak.
+            return printable >= read * 0.9;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static DocumentContent Extract(string path, CancellationToken token = default, bool includeCoordinates = false)
@@ -91,9 +162,14 @@ public static class DocumentTextExtractor
             string? ocrText = OptionalImageOcrExtractor?.Invoke(path, token);
             Add(content, "OCR Gambar", ocrText ?? string.Empty);
         }
-        else if (SupportedExtensions.Contains(ext))
+        else if (SupportedExtensions.Contains(ext) || TextLikeExtensions.Contains(ext))
         {
-            Add(content, "Teks", File.ReadAllText(path));
+            Add(content, "Teks", ReadTextFile(path));
+        }
+        else if (!BinaryExtensions.Contains(ext) && LooksLikeText(path))
+        {
+            // Ekstensi asing atau tanpa ekstensi tapi isinya jelas teks.
+            Add(content, "Teks", ReadTextFile(path));
         }
         else
         {
@@ -102,6 +178,33 @@ public static class DocumentTextExtractor
 
         token.ThrowIfCancellationRequested();
         return content;
+    }
+
+    /// <summary>Membaca teks dengan deteksi BOM/UTF-8 lalu ANSI sebagai cadangan; RTF dibersihkan.</summary>
+    private static string ReadTextFile(string path)
+    {
+        byte[] bytes = File.ReadAllBytes(path);
+        string text;
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            text = Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        else if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+            text = Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+        else if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+            text = Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+        else
+        {
+            text = new UTF8Encoding(false, false).GetString(bytes);
+            int damaged = 0;
+            foreach (char ch in text) if (ch == '\uFFFD' && ++damaged > text.Length / 200) break;
+            if (damaged > text.Length / 200)
+            {
+                try { text = Encoding.GetEncoding(1252).GetString(bytes); } catch { }
+            }
+        }
+
+        if (path.EndsWith(".rtf", StringComparison.OrdinalIgnoreCase))
+            text = Regex.Replace(text, @"\\[a-zA-Z]+-?\d*\s?|[{}]", " ");
+        return text;
     }
 
     private static void ExtractPdf(string path, DocumentContent content, CancellationToken token, bool includeCoordinates)

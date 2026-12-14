@@ -36,10 +36,12 @@ public static class ContentCandidateEnumerator
         foreach (string file in priorityFiles)
         {
             token.ThrowIfCancellationRequested();
-            if (DocumentTextExtractor.IsSupportedForContentSearch(Path.GetExtension(file)) && seen.Add(Path.GetFullPath(file)))
+            if (DocumentTextExtractor.IsSupportedForContentSearch(file) && seen.Add(Path.GetFullPath(file)))
                 yield return Path.GetFullPath(file);
         }
-        var pending = new Stack<string>(roots.Where(Directory.Exists).Select(Path.GetFullPath));
+        // Stack.Pop mengambil item terakhir, jadi urutan dibalik agar folder pertama
+        // yang dikonfigurasi (mis. Documents) tetap diperiksa lebih dulu.
+        var pending = new Stack<string>(roots.Where(Directory.Exists).Select(Path.GetFullPath).Reverse());
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         while (pending.Count > 0)
         {
@@ -54,7 +56,7 @@ public static class ContentCandidateEnumerator
             foreach (string file in files)
             {
                 token.ThrowIfCancellationRequested();
-                if (DocumentTextExtractor.IsSupportedForContentSearch(Path.GetExtension(file)) && seen.Add(file))
+                if (DocumentTextExtractor.IsSupportedForContentSearch(file) && seen.Add(file))
                     yield return file;
             }
             string[] children;

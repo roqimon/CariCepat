@@ -537,7 +537,7 @@ public partial class MainWindow : Window
             TogglePdfModeButton.Visibility = Visibility.Collapsed;
             return;
         }
-        bool isDocumentWithFinder = QuickFind.SearchProviders.Documents.DocumentTextExtractor.SupportedExtensions.Contains(ext);
+        bool isDocumentWithFinder = QuickFind.SearchProviders.Documents.DocumentTextExtractor.IsSupportedForContentSearch(selected.FullPath);
         bool isOfficeDoc = OfficeHtmlPreviewRenderer.SupportsExtension(ext);
         bool preferFinder = isDocumentWithFinder && (ViewModel?.IsContentIndexingEnabled ?? false) &&
             (isOfficeDoc ? (_explicitOfficeFinder || (_pdfTextFinderMode && selected.Item.MatchCount > 0)) : _pdfTextFinderMode);
@@ -668,7 +668,7 @@ public partial class MainWindow : Window
         await selected.EnsurePreviewLoadedAsync();
         if (ViewModel?.SelectedResult != selected) return;
         string ext = Path.GetExtension(selected.FullPath).ToLowerInvariant();
-        if (QuickFind.SearchProviders.Documents.DocumentTextExtractor.SupportedExtensions.Contains(ext) &&
+        if (QuickFind.SearchProviders.Documents.DocumentTextExtractor.IsSupportedForContentSearch(selected.FullPath) &&
             (ViewModel?.IsContentIndexingEnabled ?? false) && _pdfTextFinderMode) return;
 
         string textToRender = selected.PreviewTextContent ?? string.Empty;
@@ -690,7 +690,7 @@ public partial class MainWindow : Window
         }
 
         if (ViewModel?.SelectedResult != selected ||
-            (QuickFind.SearchProviders.Documents.DocumentTextExtractor.SupportedExtensions.Contains(ext) &&
+            (QuickFind.SearchProviders.Documents.DocumentTextExtractor.IsSupportedForContentSearch(selected.FullPath) &&
              (ViewModel?.IsContentIndexingEnabled ?? false) && _pdfTextFinderMode &&
              (!OfficeHtmlPreviewRenderer.SupportsExtension(ext) || selected.Item.MatchCount > 0))) return;
 
