@@ -1061,6 +1061,8 @@ public partial class MainWindow : Window
             CaptureTargetFileDialog();
             _indexUiTimer.Start();
             ApplyCurrentTheme();
+            // Tangkap ketikan pertama walau fokus masih di aplikasi lain.
+            _keyboardHook?.BeginCharBuffering();
             Topmost = false;
             Topmost = !(ViewModel?.IsPreviewVisible ?? ShowInTaskbar);
             Show();
@@ -1075,6 +1077,7 @@ public partial class MainWindow : Window
     {
         CaptureTargetFileDialog();
         ApplyCurrentTheme();
+        _keyboardHook?.BeginCharBuffering();
         UpdateWindowWidth(ViewModel?.IsPreviewVisible ?? false);
         Topmost = false;
         Topmost = !(ViewModel?.IsPreviewVisible ?? ShowInTaskbar);

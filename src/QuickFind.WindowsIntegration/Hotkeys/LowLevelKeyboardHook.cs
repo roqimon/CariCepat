@@ -87,6 +87,17 @@ public class LowLevelKeyboardHook : IDisposable
         _isWindowFocused = true;
     }
 
+    /// <summary>
+    /// Mulai jendela buffering karakter pertama. Dipanggil setiap kali jendela
+    /// ditampilkan lewat hotkey — termasuk jalur RegisterHotKey, yang sebelumnya
+    /// tidak pernah mengisi timestamp sehingga ketikan pertama hilang.
+    /// </summary>
+    public void BeginCharBuffering()
+    {
+        _lastAltSpaceTimestamp = Stopwatch.GetTimestamp();
+        _isWindowFocused = false;
+    }
+
     public void MarkWindowHidden()
     {
         _isWindowFocused = false;
@@ -216,7 +227,9 @@ public class LowLevelKeyboardHook : IDisposable
 
             // Buffering: Jika window sedang dalam transisi aktivasi (< 1000ms sejak Alt+Space),
             // tangkap huruf pertama yang diketik sebelum fokus selesai pindah dari aplikasi lama!
-            if (_fallbackMode && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN) && IsBufferingActive())
+            // Buffering tidak lagi bergantung pada mode fallback: jalur RegisterHotKey
+            // juga butuh menangkap karakter pertama saat fokus masih di aplikasi lain.
+            if ((wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN) && IsBufferingActive())
             {
                 if (TryBufferChar((int)vkCode, out char c))
                 {
