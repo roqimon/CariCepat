@@ -369,7 +369,10 @@ public partial class SettingsWindow : Window
 
         var handle = new WindowInteropHelper(this).Handle;
         if (handle != IntPtr.Zero)
+        {
             ThemeManager.ApplyDwmDarkMode(handle, isDark);
+            ThemeManager.ApplyBorderlessChrome(handle);
+        }
     }
 
     private void SaveLiveSettings(string statusMessage = "Perubahan disimpan otomatis")

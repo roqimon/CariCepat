@@ -5,7 +5,7 @@
  xmlns:conv="clr-namespace:QuickFind.Presentation.Converters"
  Title="QuickFind" Width="1240" Height="720" MinWidth="460" MinHeight="320"
  WindowStartupLocation="CenterScreen" WindowStyle="None" AllowsTransparency="True"
- Background="Transparent" ResizeMode="CanResizeWithGrip" TextOptions.TextFormattingMode="Ideal"
+ Background="Transparent" ResizeMode="CanResize" TextOptions.TextFormattingMode="Ideal"
  FontFamily="Segoe UI Variable Text, Segoe UI" Foreground="{DynamicResource MainText}" FontSize="13" ShowInTaskbar="True"
  PreviewKeyDown="Window_PreviewKeyDown" Deactivated="Window_Deactivated">
  <Window.Resources>
@@ -91,8 +91,7 @@
   <!-- Kartu panel (hasil, pratinjau, duplikat). -->
   <Style x:Key="PanelCard" TargetType="Border">
    <Setter Property="CornerRadius" Value="18"/>
-   <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}"/>
-   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="BorderThickness" Value="0"/>
   </Style>
 
   <Style x:Key="ModernContextMenu" TargetType="ContextMenu">
@@ -107,7 +106,7 @@
  <!-- Bingkai jendela: satu kartu putih bersudut besar, tanpa pita abu-abu
       atau bayangan tebal. Saat maximize radius dinolkan. -->
  <Grid x:Name="ChromeRoot" Background="Transparent">
-  <Border x:Name="WindowSurface" CornerRadius="26" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="1" Padding="0">
+  <Border x:Name="WindowSurface" CornerRadius="26" Background="{DynamicResource CardBackground}" BorderThickness="0" Padding="0">
   <Grid>
    <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/><RowDefinition Height="38"/></Grid.RowDefinitions>
 

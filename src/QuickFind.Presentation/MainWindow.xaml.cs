@@ -141,7 +141,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         ApplyCurrentTheme();
         _indexUiTimer.Tick += (_, _) => { ViewModel?.RefreshIndexPresentation(); UpdateEmptyState(); };
-        SourceInitialized += (s, e) => { EnableAcrylicBlur(); UpdateChromeShape(); };
+        // Bingkai DWM dimatikan: tanpa ini Windows menggambar garis/backdrop abu-abu
+        // mengikuti kotak jendela sehingga sudut membulat tetap terlihat "kotak".
+        SourceInitialized += (s, e) => { UpdateChromeShape(); ApplyWindowChrome(); };
         StateChanged += (s, e) => UpdateChromeShape();
 
         var s = Services.SettingsService.Current;
@@ -1595,6 +1597,10 @@ public partial class MainWindow : Window
         bool maximized = WindowState == WindowState.Maximized;
         WindowSurface.CornerRadius = new CornerRadius(maximized ? 0 : 26);
     }
+
+    /// <summary>Hapus border, backdrop, dan bayangan sistem agar hanya kartu putih yang tampak.</summary>
+    private void ApplyWindowChrome() =>
+        ThemeManager.ApplyBorderlessChrome(new System.Windows.Interop.WindowInteropHelper(this).Handle);
 
     private void EnableAcrylicBlur()
     {
