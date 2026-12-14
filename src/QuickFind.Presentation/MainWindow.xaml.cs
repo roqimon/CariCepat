@@ -474,10 +474,27 @@ public partial class MainWindow : Window
         if (ViewModel == null) return;
         EmptyStatePanel.Visibility = ViewModel.Results.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         bool emptyQuery = string.IsNullOrWhiteSpace(ViewModel.QueryText);
+        // Mode lengkap sudah punya ajakan sendiri di panel pratinjau; dua pesan kosong
+        // yang besar berdampingan membuat layar terasa berisik. Kolom hasil memakai
+        // ajakan kecil supaya tidak terlihat kosong melompong.
+        bool previewEmpty = ViewModel.Results.Count == 0 && emptyQuery && ViewModel.IsPreviewVisible;
+        if (previewEmpty)
+            EmptyStatePanel.Visibility = Visibility.Collapsed;
+        EmptyStateCompactPanel.Visibility = previewEmpty ? Visibility.Visible : Visibility.Collapsed;
         EmptyStateTitle.Text = emptyQuery ? "Temukan yang Anda butuhkan" : ViewModel.IsSearching ? "Mencari dokumen…" : "Tidak ada hasil";
         EmptyStateDescription.Text = emptyQuery ? "Ketik nama file, folder, atau isi dokumen."
             : ViewModel.IsSearching ? "Hasil nama file muncul lebih dahulu, disusul isi dokumen."
             : "Coba kata lain atau periksa folder pencarian di Pengaturan → Indeks.";
+
+        // Panel pratinjau kosong untuk item tanpa pratinjau (mis. shortcut aplikasi)
+        // lebih baik menjelaskan diri daripada menyisakan kotak putih kosong.
+        bool previewRenders = PdfWebView.Visibility == Visibility.Visible
+            || NativePreviewHost.Visibility == Visibility.Visible
+            || TextPreviewScrollViewer.Visibility == Visibility.Visible
+            || ViewModel.SelectedResult?.PreviewContentType is "Table" or "FolderList";
+        PreviewPlaceholder.Visibility = ViewModel.HasSelectedResult && !previewRenders
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private CancellationTokenSource? _officePreviewCts;
@@ -508,6 +525,18 @@ public partial class MainWindow : Window
         }
 
         string ext = Path.GetExtension(selected.FullPath).ToLowerInvariant();
+        // Shortcut/tautan tidak punya isi untuk dipratinjau — biarkan panel
+        // menampilkan placeholder daripada kotak putih kosong.
+        if (ext is ".lnk" or ".url" or ".website" or ".appref-ms")
+        {
+            _previewControl?.UnloadPreview();
+            NativePreviewHost.Visibility = Visibility.Collapsed;
+            PdfWebView.Visibility = Visibility.Collapsed;
+            TextPreviewScrollViewer.Visibility = Visibility.Collapsed;
+            FinderBar.Visibility = Visibility.Collapsed;
+            TogglePdfModeButton.Visibility = Visibility.Collapsed;
+            return;
+        }
         bool isDocumentWithFinder = QuickFind.SearchProviders.Documents.DocumentTextExtractor.SupportedExtensions.Contains(ext);
         bool isOfficeDoc = OfficeHtmlPreviewRenderer.SupportsExtension(ext);
         bool preferFinder = isDocumentWithFinder && (ViewModel?.IsContentIndexingEnabled ?? false) &&

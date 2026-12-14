@@ -673,9 +673,10 @@ public partial class SettingsWindow : Window
         foreach (var nav in navs)
         {
             bool active = string.Equals(nav.Tag as string, normalized, StringComparison.OrdinalIgnoreCase);
-            nav.Background = active
-                ? new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#2563EB"))
-                : System.Windows.Media.Brushes.Transparent;
+            if (active)
+                nav.SetResourceReference(Border.BackgroundProperty, "ItemSelectedBackground");
+            else
+                nav.Background = System.Windows.Media.Brushes.Transparent;
 
             if (nav.Child is StackPanel panel)
             {
@@ -684,7 +685,7 @@ public partial class SettingsWindow : Window
                     if (panel.Children[i] is TextBlock tb)
                     {
                         if (active)
-                            tb.Foreground = System.Windows.Media.Brushes.White;
+                            tb.SetResourceReference(TextBlock.ForegroundProperty, "AccentBlue");
                         else
                             tb.SetResourceReference(TextBlock.ForegroundProperty, "SubtitleText");
 
