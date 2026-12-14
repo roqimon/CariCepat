@@ -107,6 +107,9 @@ public partial class MainWindow : Window
     }
 
     private bool _hasPendingTextSelection = false;
+    // Karakter pertama yang ditangkap hook global (buffering Alt+Space) sudah masuk
+    // ke kotak; focus berikutnya tidak boleh men-select-all dan menimpanya.
+    private bool _charBufferedSinceShow = false;
 
     public void AppendBufferedCharacter(char c)
     {
@@ -123,6 +126,8 @@ public partial class MainWindow : Window
                 SearchInputBox.Text = c.ToString();
             }
             SearchInputBox.CaretIndex = SearchInputBox.Text.Length;
+            _charBufferedSinceShow = true;
+            _hasPendingTextSelection = false;
             return;
         }
 
@@ -135,6 +140,8 @@ public partial class MainWindow : Window
             SearchInputBox.Text += c;
         }
         SearchInputBox.CaretIndex = SearchInputBox.Text.Length;
+        _charBufferedSinceShow = true;
+        _hasPendingTextSelection = false;
     }
 
     public MainWindow()
@@ -1003,7 +1010,14 @@ public partial class MainWindow : Window
         SearchInputBox.Focus();
         Keyboard.Focus(SearchInputBox);
 
-        if (!string.IsNullOrEmpty(SearchInputBox.Text))
+        if (_charBufferedSinceShow)
+        {
+            // Jangan timpa karakter yang baru saja dibufferkan.
+            _hasPendingTextSelection = false;
+            SearchInputBox.CaretIndex = SearchInputBox.Text.Length;
+            _charBufferedSinceShow = false;
+        }
+        else if (!string.IsNullOrEmpty(SearchInputBox.Text))
         {
             _hasPendingTextSelection = true;
             SearchInputBox.SelectAll();
@@ -1177,6 +1191,15 @@ public partial class MainWindow : Window
 
             _isRecordingHotkey = false;
             UpdateHotkeyBadge();
+            return;
+        }
+
+        // Shortcut edit standar (Ctrl+A/C/V/X/Z/Y) di kotak pencarian harus lolos
+        // utuh ke TextBox, jangan dicegat handler jendela.
+        if (SearchInputBox.IsKeyboardFocusWithin &&
+            (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == ModifierKeys.Control &&
+            e.Key is Key.A or Key.C or Key.V or Key.X or Key.Z or Key.Y)
+        {
             return;
         }
 

@@ -163,33 +163,54 @@ internal sealed class SqliteDocumentStore
         }
 
         // BooleanTerms: match each required term / OR group at document level using FTS5 word index (or trigram fallback)
-        var positiveTerms = query.PositiveTerms;
-        if (positiveTerms.Count == 0) yield break;
+        if (query.PositiveTerms.Count == 0) yield break;
 
-        using (var db = Open())
-        using (var cmd = db.CreateCommand())
+        bool anyYielded = false;
+        foreach (var entry in RunBooleanTerms(query, roots, token, useWordsFts: _wordsFtsReady))
+        {
+            anyYielded = true;
+            yield return entry;
+        }
+
+        // Indeks kata bisa tertinggal untuk sebagian dokumen (nomor model yang hanya
+        // muncul di tabel, mis. "H44000"). Bila kata tidak menghasilkan apa pun,
+        // ulangi lewat trigram supaya pencarian tidak berakhir "tidak ditemukan".
+        if (!anyYielded && _wordsFtsReady)
+        {
+            foreach (var entry in RunBooleanTerms(query, roots, token, useWordsFts: false))
+                yield return entry;
+        }
+    }
+
+    private IEnumerable<(CachedDocumentEntry Entry, double Bm25Rank)> RunBooleanTerms(
+        ParsedContentQuery query, IReadOnlyCollection<string>? roots, CancellationToken token, bool useWordsFts)
+    {
+        var positiveTerms = query.PositiveTerms;
+
+        using var db = Open();
+        using var cmd = db.CreateCommand();
         {
             var whereClauses = new List<string>();
             int paramIdx = 0;
 
             foreach (string req in query.RequiredTerms)
             {
-                whereClauses.Add(BuildTermDocPredicate(cmd, req, _wordsFtsReady, ref paramIdx));
+                whereClauses.Add(BuildTermDocPredicate(cmd, req, useWordsFts, ref paramIdx));
             }
 
             foreach (var group in query.OrGroups)
             {
-                var groupPreds = group.Select(t => BuildTermDocPredicate(cmd, t, _wordsFtsReady, ref paramIdx)).ToList();
+                var groupPreds = group.Select(t => BuildTermDocPredicate(cmd, t, useWordsFts, ref paramIdx)).ToList();
                 if (groupPreds.Count > 0)
                     whereClauses.Add("(" + string.Join(" OR ", groupPreds) + ")");
             }
 
             foreach (string neg in query.ExcludedTerms)
             {
-                whereClauses.Add("NOT (" + BuildTermDocPredicate(cmd, neg, _wordsFtsReady, ref paramIdx) + ")");
+                whereClauses.Add("NOT (" + BuildTermDocPredicate(cmd, neg, useWordsFts, ref paramIdx) + ")");
             }
 
-            string anyPositiveFts = _wordsFtsReady
+            string anyPositiveFts = useWordsFts
                 ? string.Join(" OR ", positiveTerms.Select(FormatFtsPhrase).Where(s => s != null))
                 : string.Empty;
 
