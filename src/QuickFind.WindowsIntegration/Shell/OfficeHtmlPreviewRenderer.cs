@@ -25,6 +25,8 @@ public static class OfficeHtmlPreviewRenderer
     private const int MaxWordBlocks = 160;
     private const int MaxPptSlides = 14;
     private const int MaxEmbeddedImageBudgetBytes = 900 * 1024;
+    private const int MaxEmbeddedImagePixelWidth = 720;
+    private const int MaxEmbeddedImageSourceBytes = 4 * 1024 * 1024;
 
     static OfficeHtmlPreviewRenderer()
     {
@@ -1528,14 +1530,60 @@ public static class OfficeHtmlPreviewRenderer
         if (mime == null) return null;
 
         var entry = zip.GetEntry(entryPath);
-        if (entry == null || entry.Length <= 0 || entry.Length > 350 * 1024) return null;
-        if (imageBytesUsed + entry.Length > MaxEmbeddedImageBudgetBytes) return null;
+        if (entry == null || entry.Length <= 0 || entry.Length > MaxEmbeddedImageSourceBytes) return null;
+        if (imageBytesUsed + entry.Length > MaxEmbeddedImageBudgetBytes * 2) return null;
 
         using var stream = entry.Open();
         using var mem = new MemoryStream((int)entry.Length);
         stream.CopyTo(mem);
-        imageBytesUsed += (int)mem.Length;
-        return $"data:{mime};base64,{Convert.ToBase64String(mem.ToArray())}";
+        byte[] bytes = mem.ToArray();
+
+        // Foto asli dari kamera bisa 1-3 MB per slide; HTML 1,2 MB membuat WebView2
+        // lambat. Perkecil ke lebar 720 px JPEG 70% sebelum ditanam.
+        if (DownscaleImage(bytes, mime) is { } scaled)
+        {
+            bytes = scaled.Data;
+            mime = scaled.Mime;
+        }
+
+        if (imageBytesUsed + bytes.Length > MaxEmbeddedImageBudgetBytes) return null;
+        imageBytesUsed += bytes.Length;
+        return $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
+    }
+
+    /// <summary>Perkecil gambar lebar > 720 px atau berkas > 220 KB menjadi JPEG.</summary>
+    private static (byte[] Data, string Mime)? DownscaleImage(byte[] source, string mime)
+    {
+        try
+        {
+            using var input = new MemoryStream(source);
+            using var image = System.Drawing.Image.FromStream(input, false, false);
+            if (image.Width <= MaxEmbeddedImagePixelWidth && source.Length <= 220 * 1024) return null;
+
+            int width = Math.Min(image.Width, MaxEmbeddedImagePixelWidth);
+            int height = Math.Max(1, (int)Math.Round(image.Height * (width / (double)image.Width)));
+            using var bitmap = new System.Drawing.Bitmap(width, height);
+            using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+            {
+                graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                graphics.DrawImage(image, 0, 0, width, height);
+            }
+
+            using var output = new MemoryStream();
+            var encoder = System.Drawing.Imaging.ImageCodecInfo
+                .GetImageEncoders()
+                .FirstOrDefault(codec => codec.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+            if (encoder == null) return null;
+            using var parameters = new System.Drawing.Imaging.EncoderParameters(1);
+            parameters.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 70L);
+            bitmap.Save(output, encoder, parameters);
+            return (output.ToArray(), "image/jpeg");
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string ApplyHighlight(string htmlEncodedText, string? highlightQuery)

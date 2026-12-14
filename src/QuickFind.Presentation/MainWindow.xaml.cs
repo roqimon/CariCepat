@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -592,6 +593,27 @@ public partial class MainWindow : Window
         _ = UpdatePreviewContentAsync(selected);
     }
 
+    /// <summary>Simpan HTML pratinjau ke berkas sementara yang bisa dimuat WebView2.</summary>
+    private static string WritePreviewHtmlFile(string html)
+    {
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "QuickFind", "Cache", "preview");
+        Directory.CreateDirectory(dir);
+        string file = Path.Combine(dir, $"office-{Environment.ProcessId}-{Interlocked.Increment(ref _previewHtmlSeqRef)}.html");
+        File.WriteAllText(file, html, Encoding.UTF8);
+        try
+        {
+            foreach (string old in Directory.GetFiles(dir, "office-*.html"))
+            {
+                if (old != file && File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddMinutes(-30))
+                    File.Delete(old);
+            }
+        }
+        catch { }
+        return file;
+    }
+
+    private static int _previewHtmlSeqRef;
+
     private async Task LoadOfficeTwoStagePreviewAsync(
         QuickFind.Presentation.ViewModels.ResultItemViewModel selected,
         CancellationToken token)
@@ -600,6 +622,7 @@ public partial class MainWindow : Window
         bool isDark = Services.SettingsService.Current.Theme == "Dark" ||
             (Services.SettingsService.Current.Theme != "Light" && ThemeManager.IsSystemInDarkMode());
         string? highlight = ViewModel?.ContentKeyword;
+        bool htmlRendered = false;
 
         try
         {
@@ -618,7 +641,10 @@ public partial class MainWindow : Window
                         : System.Drawing.Color.FromArgb(243, 244, 246);
                     PdfWebView.Visibility = Visibility.Visible;
                     PdfWebView.ZoomFactor = _previewZoom;
-                    PdfWebView.NavigateToString(html);
+                    // HTML Office bisa >1 MB; memuat dari berkas jauh lebih cepat
+                    // daripada NavigateToString (yang juga dibatasi ~2 MB).
+                    PdfWebView.CoreWebView2.Navigate(new Uri(WritePreviewHtmlFile(html)).AbsoluteUri);
+                    htmlRendered = true;
                 }
                 catch
                 {
@@ -631,8 +657,12 @@ public partial class MainWindow : Window
                 await UpdatePreviewContentAsync(selected);
             }
 
-            // Stage 2: Settle delay (~450 ms) before spawning out-of-process Office COM PreviewHandler
-            await Task.Delay(450, token);
+            // Pratinjau HTML sudah tampil: jangan panggil PreviewHandler COM Office
+            // (PowerPoint/Word di proses terpisah, 1-3 detik). Ini sumber utama
+            // pratinjau .ppt/.pptx terasa lambat; COM hanya dipakai sebagai cadangan.
+            if (htmlRendered) return;
+
+            await Task.Delay(200, token);
             if (token.IsCancellationRequested || ViewModel?.SelectedResult != selected || _previewControl == null) return;
 
             int? initW = null, initH = null;
