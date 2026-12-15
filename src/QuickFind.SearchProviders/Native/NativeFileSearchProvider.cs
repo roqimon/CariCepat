@@ -426,67 +426,17 @@ public class NativeFileSearchProvider : IFileSearchProvider, IDisposable
                 // Cek apakah item cocok dengan minimal salah satu OR clause
                 bool matchedAnyClause = false;
                 int bestScore = 0;
-                string nameWithoutExt = Path.GetFileNameWithoutExtension(item.Name);
 
                 for (int c = 0; c < orClauses.Count; c++)
                 {
                     var tokens = orClauses[c];
-                    bool clauseMatch = true;
+                    string clauseRaw = queries[c].Trim();
+                    int score = QuickFind.ApplicationCore.Services.NameMatchScorer.Score(
+                        item.Name, item.FullPath, tokens, clauseRaw, item.IsDirectory);
+                    if (score <= 0) continue;
 
-                    for (int t = 0; t < tokens.Length; t++)
-                    {
-                        if (item.Name.IndexOf(tokens[t], StringComparison.OrdinalIgnoreCase) < 0)
-                        {
-                            clauseMatch = false;
-                            break;
-                        }
-                    }
-
-                    if (clauseMatch)
-                    {
-                        matchedAnyClause = true;
-                        string clauseRaw = queries[c].Trim();
-
-                        int score = 40;
-                        // 1. Exact Identik: nama persis sama dengan kata kunci (misal nama "opt" dicari "opt")
-                        if (!string.IsNullOrEmpty(clauseRaw) && nameWithoutExt.Equals(clauseRaw, StringComparison.OrdinalIgnoreCase))
-                        {
-                            score = 200; // Prioritas absolut untuk kata identik persis
-                        }
-                        // 2. Exact Identik dengan nama lengkap file (termasuk ext)
-                        else if (!string.IsNullOrEmpty(clauseRaw) && item.Name.Equals(clauseRaw, StringComparison.OrdinalIgnoreCase))
-                        {
-                            score = 190;
-                        }
-                        // 3. Word-Boundary Match: kata utuh di dalam nama file (misal "afs" di "install afs.docx" atau "opt_model")
-                        else if (!string.IsNullOrEmpty(clauseRaw) && IsWholeWordMatch(item.Name, clauseRaw))
-                        {
-                            score = 150;
-                        }
-                        // 4. Exact clause as prefix (awalan kata/frasa, misal "st a" -> "ST Agustus")
-                        else if (!string.IsNullOrEmpty(clauseRaw) && item.Name.StartsWith(clauseRaw, StringComparison.OrdinalIgnoreCase))
-                        {
-                            score = 130;
-                        }
-                        // 5. Exact full clause substring match (frasa berurutan di tengah)
-                        else if (!string.IsNullOrEmpty(clauseRaw) && item.Name.IndexOf(clauseRaw, StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            score = 110;
-                        }
-                        // 6. Starts with first token (misal token pertama "st" dari "st a")
-                        else if (tokens.Length > 0 && item.Name.StartsWith(tokens[0], StringComparison.OrdinalIgnoreCase))
-                        {
-                            score = 80;
-                        }
-                        else if (item.IsDirectory)
-                        {
-                            score = 55;
-                        }
-
-                        // Penalti panjang nama agar kata pendek dan tepat sasaran naik ke atas
-                        score -= Math.Min(30, item.Name.Length / 4);
-                        if (score > bestScore) bestScore = score;
-                    }
+                    matchedAnyClause = true;
+                    if (score > bestScore) bestScore = score;
                 }
 
                 if (matchedAnyClause)
@@ -513,20 +463,6 @@ public class NativeFileSearchProvider : IFileSearchProvider, IDisposable
             .ToList();
 
         return Task.FromResult<IReadOnlyList<SearchResultItem>>(results);
-    }
-
-    private static bool IsWholeWordMatch(string text, string word)
-    {
-        int idx = 0;
-        while ((idx = text.IndexOf(word, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
-        {
-            bool startOk = idx == 0 || !char.IsLetterOrDigit(text[idx - 1]);
-            int endIdx = idx + word.Length;
-            bool endOk = endIdx == text.Length || !char.IsLetterOrDigit(text[endIdx]);
-            if (startOk && endOk) return true;
-            idx += word.Length;
-        }
-        return false;
     }
 
     public void Dispose()

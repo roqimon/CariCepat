@@ -561,10 +561,10 @@ public sealed class BenchmarkedFeaturesTests
     }
 
     [TestMethod]
-    public async Task EverythingProvider_PopulatesDateModifiedWhenConnected()
+    public async Task EverythingProvider_ReturnsResultsWhenConnected()
     {
         if (Environment.GetEnvironmentVariable("QUICKFIND_TEST_EVERYTHING") != "1")
-            Assert.Inconclusive("Set QUICKFIND_TEST_EVERYTHING=1 to test live Everything3 metadata.");
+            Assert.Inconclusive("Set QUICKFIND_TEST_EVERYTHING=1 to test live Everything3 results.");
         if (!Directory.GetFiles(@"\\.\pipe\").Any(p => p.EndsWith("Everything IPC (QuickFind)", StringComparison.OrdinalIgnoreCase)))
             Assert.Inconclusive("No existing Everything QuickFind instance.");
 
@@ -573,12 +573,13 @@ public sealed class BenchmarkedFeaturesTests
         if (!provider.HasIndexedItems())
             Assert.Inconclusive("Everything index has 0 items.");
 
+        // The 1.5 SDK returns no full path once a property request is attached to the search
+        // state (Everything3_AddSearchPropertyRequest), so the provider must not request
+        // properties and dates come from the file system instead.
         var results = await provider.SearchAsync("CariCepat.exe", 5);
-        if (results.Count > 0)
-        {
-            Assert.IsTrue(results.Any(r => r.DateModified.HasValue && r.DateModified.Value.Year >= 2020),
-                "Everything3_GetResultDateModified should populate valid DateModified.");
-        }
+        Assert.IsTrue(results.Count > 0, "Everything search returned no rows for an indexed file.");
+        Assert.IsTrue(results.All(r => !string.IsNullOrWhiteSpace(r.FullPath)),
+            "Every Everything result needs a full path.");
     }
 
     private static void CreateZipWithSingleEntry(string zipPath, string entryName, string entryContent)

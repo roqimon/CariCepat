@@ -12,6 +12,44 @@ public sealed class EverythingConnectionTests
     private static extern uint Everything3_GetLastError();
 
     [TestMethod]
+    public void ProviderEntryPoints_ExistInBundledSdk()
+    {
+        // Guards against EntryPointNotFoundException: a wrong export name is swallowed by the
+        // provider's catch blocks and silently turns every search into zero results.
+        string dllPath = Path.Combine(AppContext.BaseDirectory, "Everything3_x64.dll");
+        Assert.IsTrue(File.Exists(dllPath), $"Missing {dllPath}");
+
+        string[] required =
+        {
+            "Everything3_ConnectW",
+            "Everything3_DestroyClient",
+            "Everything3_CreateSearchState",
+            "Everything3_DestroySearchState",
+            "Everything3_SetSearchTextW",
+            "Everything3_SetSearchViewportCount",
+            "Everything3_Search",
+            "Everything3_DestroyResultList",
+            "Everything3_GetResultListViewportCount",
+            "Everything3_GetResultListCount",
+            "Everything3_GetResultFullPathNameW",
+            "Everything3_GetResultSize",
+            "Everything3_GetResultDateModified",
+            "Everything3_IsFolderResult",
+        };
+
+        IntPtr handle = NativeLibrary.Load(dllPath);
+        try
+        {
+            foreach (string name in required)
+                Assert.IsTrue(NativeLibrary.TryGetExport(handle, name, out _), $"Everything3_x64.dll has no export {name}");
+        }
+        finally
+        {
+            NativeLibrary.Free(handle);
+        }
+    }
+
+    [TestMethod]
     public void ExistingQuickFindPipe_ConnectsThroughSdk()
     {
         if (Environment.GetEnvironmentVariable("QUICKFIND_TEST_EVERYTHING") != "1")

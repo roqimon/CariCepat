@@ -78,15 +78,44 @@ public partial class App : System.Windows.Application
         _fileSearchProvider = new NativeFileSearchProvider(startIndexing: false);
         var fallbackSearchProvider = _fileSearchProvider;
         var primarySearchProvider = _everythingProvider;
+        var backendManager = _backendManager;
         var startupCts = new CancellationTokenSource();
         _startupCts = startupCts;
-        _ = Task.Run(() => QuickFind.ApplicationCore.Services.ProviderFallbackPolicy.StartFallbackWhenPrimaryUnavailableAsync(
-                () => (primarySearchProvider.IsConnected || primarySearchProvider.TryConnect())
-                      && primarySearchProvider.HasIndexedItems(),
-                () => Dispatcher.Invoke(() => fallbackSearchProvider.StartIndexing()),
-                maxAttempts: 20,
-                retryDelay: TimeSpan.FromMilliseconds(250),
-                startupCts.Token));
+        // Wait for a really usable Everything index first. An "empty but connected" backend used
+        // to look healthy, which suppressed the native fallback and hid newly created files.
+        _ = Task.Run(async () =>
+        {
+            bool everythingUsable;
+            try
+            {
+                everythingUsable = await Services.EverythingBackendBootstrap.EnsureIndexUsableAsync(
+                    backendManager,
+                    primarySearchProvider,
+                    initialWait: TimeSpan.FromSeconds(6),
+                    rebuildWait: TimeSpan.FromSeconds(180),
+                    cancellationToken: startupCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log("Everything bootstrap gagal: " + ex.Message);
+                everythingUsable = false;
+            }
+
+            if (everythingUsable) return;
+
+            try
+            {
+                Dispatcher.Invoke(() => fallbackSearchProvider.StartIndexing());
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log("Fallback indeks native gagal dimulai: " + ex.Message);
+            }
+        });
         _fileSearchProvider.IndexingCompleted += () => Dispatcher.Invoke(() => _viewModel?.RefreshSearchResults());
         _appProvider = new ApplicationSearchProvider();
         _appProvider.RefreshCache();
