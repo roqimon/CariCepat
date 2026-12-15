@@ -503,6 +503,7 @@ public partial class MainWindow : Window
         bool previewRenders = PdfWebView.Visibility == Visibility.Visible
             || NativePreviewHost.Visibility == Visibility.Visible
             || TextPreviewScrollViewer.Visibility == Visibility.Visible
+            || ViewModel.SelectedResult?.PreviewImageContent != null
             || ViewModel.SelectedResult?.PreviewContentType is "Table" or "FolderList";
         PreviewPlaceholder.Visibility = ViewModel.HasSelectedResult && !previewRenders
             ? Visibility.Visible
@@ -708,6 +709,9 @@ public partial class MainWindow : Window
     {
         await selected.EnsurePreviewLoadedAsync();
         if (ViewModel?.SelectedResult != selected) return;
+        // Tipe konten (gambar/tabel/daftar folder) baru diketahui setelah ekstraksi selesai:
+        // segarkan placeholder agar tidak menutupi pratinjau yang sudah siap.
+        UpdateEmptyState();
         string ext = Path.GetExtension(selected.FullPath).ToLowerInvariant();
         if (QuickFind.SearchProviders.Documents.DocumentTextExtractor.IsSupportedForContentSearch(selected.FullPath) &&
             (ViewModel?.IsContentIndexingEnabled ?? false) && _pdfTextFinderMode) return;
