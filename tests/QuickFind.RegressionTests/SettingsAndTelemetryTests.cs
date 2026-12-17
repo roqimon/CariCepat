@@ -11,8 +11,10 @@ public sealed class SettingsAndTelemetryTests
     public void BackgroundIndexingPreference_DefaultsEnabledAndPersistsPause()
     {
         Assert.IsTrue(new AppSettings().BackgroundIndexingEnabled);
-        string json = System.Text.Json.JsonSerializer.Serialize(new AppSettings { BackgroundIndexingEnabled = false });
+        Assert.IsTrue(new AppSettings().HideNoiseFiles);
+        string json = System.Text.Json.JsonSerializer.Serialize(new AppSettings { BackgroundIndexingEnabled = false, HideNoiseFiles = false });
         Assert.IsFalse(System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!.BackgroundIndexingEnabled);
+        Assert.IsFalse(System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!.HideNoiseFiles);
     }
 
     [TestMethod]

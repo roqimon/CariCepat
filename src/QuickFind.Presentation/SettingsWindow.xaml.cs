@@ -117,6 +117,7 @@ public partial class SettingsWindow : Window
             CategoryFilterFolderRadio.IsChecked = categoryFilter == "Folder";
             CategoryFilterAppRadio.IsChecked = categoryFilter == "Aplikasi";
             CategoryFilterFileRadio.IsChecked = categoryFilter == "File";
+            HideNoiseCheck.IsChecked = s.HideNoiseFiles;
 
             switch (s.ExtensionFilterMode)
             {
@@ -263,6 +264,14 @@ public partial class SettingsWindow : Window
     {
         if (_isInitializing) return;
         SaveLiveSettings("Perubahan disimpan otomatis");
+    }
+
+    private void HideNoise_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing) return;
+        bool hide = HideNoiseCheck.IsChecked == true;
+        SaveLiveSettings(hide ? "File cache/temp disembunyikan" : "File cache/temp ditampilkan");
+        _viewModel?.RefreshSearchResults();
     }
 
     private void LayoutMode_Changed(object sender, RoutedEventArgs e)
@@ -421,7 +430,8 @@ public partial class SettingsWindow : Window
             EnableOcrIndexing = EnableOcrCheck.IsChecked == true,
             ExplorerContextMenuEnabled = explorerEnabled,
             DefaultSourceFilter = GetSelectedSourceFilter(),
-            DefaultCategoryFilter = GetSelectedCategoryFilter()
+            DefaultCategoryFilter = GetSelectedCategoryFilter(),
+            HideNoiseFiles = HideNoiseCheck.IsChecked == true
         };
 
         if (current.ExplorerContextMenuEnabled != explorerEnabled)
@@ -613,7 +623,8 @@ public partial class SettingsWindow : Window
             EnableOcrIndexing = false,
             ExplorerContextMenuEnabled = false,
             DefaultSourceFilter = "Semua",
-            DefaultCategoryFilter = "Semua"
+            DefaultCategoryFilter = "Semua",
+            HideNoiseFiles = true
         };
 
         if (current.ExplorerContextMenuEnabled)

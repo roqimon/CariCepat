@@ -481,9 +481,14 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
         int maxResults,
         CancellationToken cancellationToken)
     {
+        // Saat filter noise aktif, ambil kandidat lebih banyak supaya baris cache/temp yang
+        // nanti dibuang di PublishResults tidak menghabiskan jatah 30 hasil teratas.
+        bool hideNoise = Services.SettingsService.Current.HideNoiseFiles
+            && !NoiseFileFilter.QueryMentionsNoise(parsed.RawQuery);
+        int fetchLimit = hideNoise ? Math.Max(maxResults * 4, 120) : maxResults;
         int candidateLimit = parsed.ScopePaths.Count > 0 || parsed.HasMetadataFilters
-            ? Math.Max(maxResults * 5, 200)
-            : maxResults;
+            ? Math.Max(fetchLimit * 5, 200)
+            : fetchLimit;
         var nativeQueries = parsed.OrClauses.Count > 0 ? parsed.OrClauses : new[] { string.Empty };
         var nativeTask = _fileSearchProvider.SearchMultiAsync(nativeQueries, parsed.AllowedExtensions, candidateLimit, cancellationToken);
         var scopedDirectTask = parsed.ScopePaths.Count > 0
@@ -510,7 +515,7 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
             .GroupBy(r => r.FullPath, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.OrderByDescending(r => r.Score).First())
             .OrderByDescending(r => r.Score)
-            .Take(maxResults)
+            .Take(fetchLimit)
             .ToList();
     }
 
@@ -767,6 +772,19 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
                         .Where(parsedQuery.MatchesResult);
 
                     var appSettings = Services.SettingsService.Current;
+                    int noiseHidden = 0;
+                    if (appSettings.HideNoiseFiles && !NoiseFileFilter.QueryMentionsNoise(rawQuery))
+                    {
+                        var keptFiles = new List<SearchResultItem>();
+                        foreach (var row in filteredFiles)
+                        {
+                            if (NoiseFileFilter.IsNoise(row.FullPath, row.Type == SearchResultType.Folder))
+                                noiseHidden++;
+                            else
+                                keptFiles.Add(row);
+                        }
+                        filteredFiles = keptFiles;
+                    }
                     if (appSettings.ExtensionFilterMode != Services.ExtensionFilterMode.All)
                     {
                         var globalExts = appSettings.GetParsedExtensions();
@@ -858,13 +876,15 @@ public sealed class MainSearchViewModel : INotifyPropertyChanged, IDisposable
                         if (Results.Count > 0)
                         {
                             string filterHint = folderOnly ? " [Hanya Folder]" : (filterDisplayLabel != null ? $" [{filterDisplayLabel}]" : "");
-                            StatusText = $"Ditemukan {Results.Count} item{filterHint} ({sw.ElapsedMilliseconds} ms)";
+                            string noiseHint = noiseHidden > 0 ? $" • {noiseHidden} noise disembunyikan" : "";
+                            StatusText = $"Ditemukan {Results.Count} item{filterHint}{noiseHint} ({sw.ElapsedMilliseconds} ms)";
                         }
                         else
                         {
                             SelectedResult = null;
                             string filterName = folderOnly ? "folder" : (filterDisplayLabel != null ? $"file {filterDisplayLabel}" : "hasil");
-                            StatusText = $"Tidak ditemukan {filterName} untuk '{rawQuery}'";
+                            string noiseHint = noiseHidden > 0 ? $" ({noiseHidden} file cache/temp disembunyikan)" : "";
+                            StatusText = $"Tidak ditemukan {filterName} untuk '{rawQuery}'{noiseHint}";
                         }
                     });
                 }

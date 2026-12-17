@@ -510,6 +510,18 @@
                                             <RadioButton x:Name="CategoryFilterAppRadio" GroupName="DefaultCategoryMode" Tag="Aplikasi" Content="Aplikasi" Foreground="{DynamicResource MainText}" Margin="0,0,16,4" Checked="SearchFilter_Changed"/>
                                             <RadioButton x:Name="CategoryFilterFileRadio" GroupName="DefaultCategoryMode" Tag="File" Content="File" Foreground="{DynamicResource MainText}" Margin="0,0,0,4" Checked="SearchFilter_Changed"/>
                                         </WrapPanel>
+                                        <CheckBox x:Name="HideNoiseCheck"
+                                                  Content="Sembunyikan file cache, temp, dan folder build/dependency"
+                                                  Foreground="{DynamicResource MainText}"
+                                                  FontSize="12"
+                                                  Margin="0,12,0,0"
+                                                  Checked="HideNoise_Changed"
+                                                  Unchecked="HideNoise_Changed"/>
+                                        <TextBlock Text="File seperti cache browser, AppData sementara, node_modules, atau file ~$ Office tidak ditampilkan. Ketik nama foldernya (mis. cache, temp) bila ingin tetap melihatnya."
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource MutedText}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,4,0,0"/>
                                     </StackPanel>
                                 </Border>
 

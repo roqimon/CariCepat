@@ -94,6 +94,28 @@ public sealed class BenchmarkedFeaturesTests
     }
 
     [TestMethod]
+    public void NoiseFileFilter_HidesCacheTempAndBuildPathsButStandsDownWhenQueried()
+    {
+        Assert.IsTrue(NoiseFileFilter.IsNoise(@"C:\Users\X\AppData\Local\Google\Chrome\User Data\Default\Cache\Cache_Data\data_1", false));
+        Assert.IsTrue(NoiseFileFilter.IsNoise(@"C:\Users\X\AppData\Local\Temp\foo.tmp", false));
+        Assert.IsTrue(NoiseFileFilter.IsNoise(@"D:\Apps\ST\node_modules\express\index.js", false));
+        Assert.IsTrue(NoiseFileFilter.IsNoise(@"D:\Apps\ST\obj\Debug\ST.dll", false));
+        Assert.IsTrue(NoiseFileFilter.IsNoise(@"D:\Docs\~$laporan.docx", false));
+        Assert.IsTrue(NoiseFileFilter.IsNoise(@"C:\$Recycle.Bin\S-1-5-21-1\file.pdf", false));
+        Assert.IsTrue(NoiseFileFilter.IsNoise(@"C:\Users\X\AppData\Local\Packages\Foo\LocalState\data.dat", false));
+        Assert.IsTrue(NoiseFileFilter.IsNoise(@"D:\Docs\thumbs.db", false));
+        Assert.IsTrue(NoiseFileFilter.IsNoise(@"D:\Apps\ST\.git\objects\ab\cdef", false));
+
+        Assert.IsFalse(NoiseFileFilter.IsNoise(@"D:\Docs\laporan.docx", false));
+        Assert.IsFalse(NoiseFileFilter.IsNoise(@"D:\Apps\Search\src\QuickFind.Presentation\MainWindow.xaml.cs", false));
+
+        Assert.IsTrue(NoiseFileFilter.QueryMentionsNoise("cache"));
+        Assert.IsTrue(NoiseFileFilter.QueryMentionsNoise("laporan temp"));
+        Assert.IsTrue(NoiseFileFilter.QueryMentionsNoise("node_modules"));
+        Assert.IsFalse(NoiseFileFilter.QueryMentionsNoise("laporan anggaran"));
+    }
+
+    [TestMethod]
     public void SearchQueryParser_FiltersBySizeDateScopeAndRegex()
     {
         var q = SearchQueryParser.Parse(@"path:D:\Docs ext:pdf;docx size:>=1kb dm:2026-12-10 regex:^inv-\d{4}");

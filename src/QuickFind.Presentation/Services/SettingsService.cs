@@ -39,6 +39,7 @@ public class AppSettings
     public bool ExplorerContextMenuEnabled { get; set; } = false;
     public string DefaultSourceFilter { get; set; } = "Semua";
     public string DefaultCategoryFilter { get; set; } = "Semua";
+    public bool HideNoiseFiles { get; set; } = true;
 
     public (int vkCode, bool alt, bool ctrl, bool shift, bool win) GetHotkeyTuple()
     {
