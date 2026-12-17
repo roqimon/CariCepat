@@ -203,6 +203,11 @@ public sealed class EverythingSearchProvider : IFileSearchProvider, IDisposable
                         // 1.5 SDK returns 0 from Everything3_GetResultFullPathNameW, which silently
                         // dropped every result (pathLen == 0 -> continue).
 
+                        // Operator Everything (ext:, folder:, size:, dm:, !kata, "path scope") bukan
+                        // bagian nama file. Tanpa dibuang, scorer di bawah menuntut nama file memuat
+                        // token operator itu dan membuang semua baris (filter ekstensi jadi 0 hasil).
+                        string scoreClause = StripEverythingOperators(query);
+
                         IntPtr resultList = Everything3_Search(_client, searchState);
                         if (resultList == IntPtr.Zero) return Array.Empty<SearchResultItem>();
 
@@ -231,9 +236,9 @@ public sealed class EverythingSearchProvider : IFileSearchProvider, IDisposable
                                 // Everything orders by its own rules and knows nothing about
                                 // "KMA" vs "isWeakMap.js"; apply the shared filename relevance
                                 // scorer so both providers rank the same way.
-                                var tokens = QuickFind.ApplicationCore.Services.NameMatchScorer.Tokenize(query);
+                                var tokens = QuickFind.ApplicationCore.Services.NameMatchScorer.Tokenize(scoreClause);
                                 int relevance = QuickFind.ApplicationCore.Services.NameMatchScorer.Score(
-                                    name, fullPath, tokens, query, isFolder);
+                                    name, fullPath, tokens, scoreClause, isFolder);
                                 if (relevance <= 0) continue;
 
                                 DateTime? modified = null;
@@ -322,6 +327,50 @@ public sealed class EverythingSearchProvider : IFileSearchProvider, IDisposable
             .OrderByDescending(result => result.Score)
             .Take(limit)
             .ToList();
+    }
+
+    private static readonly string[] EverythingOperatorPrefixes =
+    {
+        "ext:", "folder:", "size:", "dm:", "date:", "regex:", "type:", "path:", "in:",
+        "file:", "content:", "attrib:", "case:", "depth:", "rc:", "child:", "empty:", "dupe:"
+    };
+
+    /// <summary>
+    /// Membuang operator query Everything (ext:, folder:, size:, dm:, !kata, "path scope") dari
+    /// sebuah klausa sehingga tersisa kata yang benar-benar diketik pengguna. Dipakai untuk
+    /// scoring nama file; query yang dikirim ke Everything tetap apa adanya.
+    /// </summary>
+    public static string StripEverythingOperators(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return string.Empty;
+
+        var parts = new List<string>();
+        foreach (string rawToken in query.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (rawToken.StartsWith('!')) continue;
+
+            if (rawToken.StartsWith('"'))
+            {
+                string inner = rawToken.Trim('"');
+                // "D:\Docs\\" adalah path scope dari ToEverythingQuery, bukan frasa pengguna.
+                if (inner.Contains(':') || inner.EndsWith('\\') || inner.EndsWith('/')) continue;
+                parts.Add(inner);
+                continue;
+            }
+
+            bool isOperator = false;
+            foreach (string prefix in EverythingOperatorPrefixes)
+            {
+                if (rawToken.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    isOperator = true;
+                    break;
+                }
+            }
+            if (!isOperator) parts.Add(rawToken);
+        }
+
+        return string.Join(' ', parts);
     }
 
     public void Dispose()

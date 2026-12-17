@@ -50,6 +50,17 @@ public sealed class EverythingConnectionTests
     }
 
     [TestMethod]
+    public void StripEverythingOperators_KeepsOnlyUserTerms()
+    {
+        Assert.AreEqual("kmatest", EverythingSearchProvider.StripEverythingOperators("ext:pdf kmatest"));
+        Assert.AreEqual("kmatest", EverythingSearchProvider.StripEverythingOperators("folder: kmatest"));
+        Assert.AreEqual("laporan mingguan", EverythingSearchProvider.StripEverythingOperators("laporan mingguan"));
+        Assert.AreEqual("kmatest", EverythingSearchProvider.StripEverythingOperators(
+            "\"D:\\Docs\\\\\" ext:pdf;docx size:>=1kb dm:>=2026-12-10 !draft kmatest"));
+        Assert.AreEqual(string.Empty, EverythingSearchProvider.StripEverythingOperators("ext:pdf"));
+    }
+
+    [TestMethod]
     public void ExistingQuickFindPipe_ConnectsThroughSdk()
     {
         if (Environment.GetEnvironmentVariable("QUICKFIND_TEST_EVERYTHING") != "1")

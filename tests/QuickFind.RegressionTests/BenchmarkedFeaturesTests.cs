@@ -46,6 +46,54 @@ public sealed class BenchmarkedFeaturesTests
     }
 
     [TestMethod]
+    public void SearchQueryParser_PlainTypeKeywordsFilterByTypeAndFolder()
+    {
+        var word = SearchQueryParser.Parse("kma word");
+        Assert.IsNotNull(word.AllowedExtensions);
+        CollectionAssert.AreEquivalent(new[] { ".docx", ".doc", ".rtf", ".odt" }, word.AllowedExtensions!.ToArray());
+        Assert.AreEqual("Word/Dokumen", word.FilterDisplayLabel);
+        CollectionAssert.AreEqual(new[] { "kma" }, word.OrClauses.ToArray());
+
+        var excel = SearchQueryParser.Parse("laporan excel");
+        Assert.IsTrue(excel.AllowedExtensions!.SetEquals(new[] { ".xlsx", ".xls", ".xlsm", ".xlsb", ".csv", ".ods" }));
+
+        var pdf = SearchQueryParser.Parse("kma pdf");
+        Assert.IsTrue(pdf.AllowedExtensions!.SetEquals(new[] { ".pdf" }));
+        Assert.AreEqual("PDF", pdf.FilterDisplayLabel);
+        Assert.IsTrue(pdf.ToEverythingQuery(pdf.PrimaryClause).Contains("ext:pdf"));
+        CollectionAssert.AreEqual(new[] { "kma" }, pdf.OrClauses.ToArray());
+
+        var ppt = SearchQueryParser.Parse("kma ppt");
+        Assert.IsTrue(ppt.AllowedExtensions!.SetEquals(new[] { ".pptx", ".ppt", ".odp" }));
+
+        var folder = SearchQueryParser.Parse("kma folder");
+        Assert.IsTrue(folder.FolderOnly);
+        Assert.IsNull(folder.AllowedExtensions);
+        CollectionAssert.AreEqual(new[] { "kma" }, folder.OrClauses.ToArray());
+
+        var backslash = SearchQueryParser.Parse(@"kma\");
+        Assert.IsTrue(backslash.FolderOnly);
+        CollectionAssert.AreEqual(new[] { "kma" }, backslash.OrClauses.ToArray());
+
+        var slash = SearchQueryParser.Parse("kma/");
+        Assert.IsTrue(slash.FolderOnly);
+        CollectionAssert.AreEqual(new[] { "kma" }, slash.OrClauses.ToArray());
+
+        // OR clause dengan slash di tengah tetap jalan
+        var orQuery = SearchQueryParser.Parse("kma/laporan");
+        Assert.IsFalse(orQuery.FolderOnly);
+        CollectionAssert.AreEqual(new[] { "kma", "laporan" }, orQuery.OrClauses.ToArray());
+
+        // Kata tunggal atau dikutip tetap pencarian nama biasa
+        var single = SearchQueryParser.Parse("pdf");
+        Assert.IsNull(single.AllowedExtensions);
+        CollectionAssert.AreEqual(new[] { "pdf" }, single.OrClauses.ToArray());
+        var quoted = SearchQueryParser.Parse("laporan \"word\"");
+        Assert.IsNull(quoted.AllowedExtensions);
+        Assert.IsFalse(quoted.FolderOnly);
+    }
+
+    [TestMethod]
     public void SearchQueryParser_FiltersBySizeDateScopeAndRegex()
     {
         var q = SearchQueryParser.Parse(@"path:D:\Docs ext:pdf;docx size:>=1kb dm:2026-12-10 regex:^inv-\d{4}");

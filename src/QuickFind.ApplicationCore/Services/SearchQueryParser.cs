@@ -183,6 +183,12 @@ public static class SearchQueryParser
         var remainingNameTokens = new List<string>();
         var remainingContentTokens = new List<string>();
 
+        // Kata jenis file polos ("word", "excel", "pdf", "ppt", "folder") hanya diperlakukan
+        // sebagai filter bila ada kata lain yang tersisa; query yang hanya berisi kata itu
+        // tetap mencari nama file seperti biasa.
+        int keywordFilterCount = tokens.Count(t => !t.StartsWith('"') && TryParsePlainTypeKeyword(Unquote(t).ToLowerInvariant(), out _));
+        bool allowPlainTypeKeywords = keywordFilterCount > 0 && keywordFilterCount < tokens.Count;
+
         foreach (string token in tokens)
         {
             string unquoted = Unquote(token);
@@ -191,6 +197,21 @@ public static class SearchQueryParser
             if (low is "folder:" or "type:folder")
             {
                 folderOnly = true;
+                continue;
+            }
+
+            if (allowPlainTypeKeywords && !token.StartsWith('"') && TryParsePlainTypeKeyword(low, out string plainKind))
+            {
+                if (plainKind == "folder")
+                {
+                    folderOnly = true;
+                }
+                else if (TryParseExtensionFilter("." + plainKind, out var plainExts, out var plainLabel))
+                {
+                    allowedExtensions ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (string ext in plainExts) allowedExtensions.Add(ext);
+                    filterDisplayLabel = filterDisplayLabel == null ? plainLabel : "Multi-Ekstensi";
+                }
                 continue;
             }
 
@@ -237,13 +258,21 @@ public static class SearchQueryParser
                 continue;
             }
 
+            string nameToken = token;
             if (token.Contains('\\') && !token.Contains(':'))
             {
                 folderOnly = true;
             }
+            else if (token.Length > 1 && token.EndsWith('/') && !token.StartsWith('/') && !token.Contains(':'))
+            {
+                // "kma/" -> hanya folder bernama "kma"
+                folderOnly = true;
+                nameToken = token.TrimEnd('/');
+            }
 
-            remainingNameTokens.Add(token);
-            remainingContentTokens.Add(token);
+            if (nameToken.Length == 0) continue;
+            remainingNameTokens.Add(nameToken);
+            remainingContentTokens.Add(nameToken);
         }
 
         // Apply safe natural-language date shortcuts only when paired with a type/filter token
@@ -311,6 +340,16 @@ public static class SearchQueryParser
     private static string Unquote(string token) =>
         token.Length >= 2 && token.StartsWith('"') && token.EndsWith('"') ? token[1..^1] : token;
 
+    private static bool TryParsePlainTypeKeyword(string low, out string kind)
+    {
+        kind = low switch
+        {
+            "word" or "excel" or "pdf" or "ppt" or "powerpoint" or "folder" => low,
+            _ => string.Empty
+        };
+        return kind.Length > 0;
+    }
+
     private static bool TryParseExtensionFilter(string low, out string[] extensions, out string label)
     {
         extensions = Array.Empty<string>();
@@ -342,6 +381,10 @@ public static class SearchQueryParser
             case "ppt" or "pptx" or "powerpoint" or "slide":
                 extensions = new[] { ".pptx", ".ppt", ".odp" };
                 label = "PowerPoint";
+                return true;
+            case "pdf":
+                extensions = new[] { ".pdf" };
+                label = "PDF";
                 return true;
             case "gambar" or "foto" or "image" or "img":
                 extensions = new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff" };
